@@ -2,15 +2,15 @@
   "title": "نشرة أخبار",
   "orientation": "9:16 vertical",
   "resolution": "1080x1920",
-  "duration_seconds": 25.0,
-  "shots": 5,
-  "shot_seconds": 5.0,
+  "duration_seconds": 50.0,
+  "shots": 6,
+  "shot_seconds": 8.33,
   "photos_real": 5,
   "photos_placeholder": 0,
   "audio": false,
   "audio_source": "none",
   "audio_seconds": 0.0,
   "audio_stream_in_video": false,
-  "size_mb": 2.26,
-  "rendered_utc": "2026-12-21 22:10 UTC"
+  "size_mb": 4.43,
+  "rendered_utc": "2026-12-21 22:12 UTC"
 }
