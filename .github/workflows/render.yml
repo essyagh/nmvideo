@@ -958,16 +958,27 @@ jobs:
               sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
                   "-i", "color=c=%s:s=68x%d" % (BAR_COLOUR, TICKER_H), "-vf", "ass=work/sep.ass:fontsdir=fonts",
                   "-frames:v", "1", sep])
+              # One pass of the headlines, then the strip is tiled until it covers the whole video, so the
+              # bar never scrolls empty. It moves linearly right to left, with no wrap-around.
+              cycle_png = "work/ticker-cycle.png"
+              ins = []
               order = []
               for part in reversed(parts):
                   order += [part, sep]
-              ins = []
               for p in order:
                   ins += ["-i", p]
-              tick_w = sum(widths) + 68 * len(parts)
-              tick_png = "work/ticker.png"
+              cycle_w = sum(widths) + 68 * len(parts)
               sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"] + ins +
                  ["-filter_complex", "".join("[%d:v]" % i for i in range(len(order))) + "hstack=inputs=%d" % len(order),
+                  "-frames:v", "1", cycle_png])
+              copies = max(1, int(math.ceil((TICKER_VIEW_W + TICK_SPEED * TOTAL) / float(cycle_w))))
+              tick_w = cycle_w * copies
+              tick_png = "work/ticker.png"
+              rep = []
+              for _ in range(copies):
+                  rep += ["-i", cycle_png]
+              sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"] + rep +
+                 ["-filter_complex", "".join("[%d:v]" % i for i in range(copies)) + "hstack=inputs=%d" % copies,
                   "-frames:v", "1", tick_png])
               # Fixed "عاجل" tab at the right end of the ticker.
               tag_png = "work/tagtab.png"
@@ -986,9 +997,9 @@ jobs:
                   "-frames:v", "1", tag_png])
               # Pre-render a clipped scrolling band. The urgent tab occupies a separate fixed cell.
               ticker_mov = "work/ticker-scroll.mp4"
-              ticker_graph = ("[1:v][0:v]overlay=x='W-mod(t*%d,W+%d)':y=0:format=auto,"
+              ticker_graph = ("[1:v][0:v]overlay=x='%d-t*%d':y=0:format=auto,"
                               "drawbox=x=0:y=0:w=iw:h=4:color=0xC9A227:t=fill[tout]"
-                              % (int(TICK_SPEED), TICKER_VIEW_W + tick_w))
+                              % (TICKER_VIEW_W, int(TICK_SPEED)))
               sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
                   "-loop", "1", "-framerate", str(FPS), "-i", tick_png,
                   "-f", "lavfi", "-i", "color=c=%s:s=%dx%d:r=%d:d=%.3f" % (BAR_COLOUR, TICKER_VIEW_W, TICKER_H, FPS, TOTAL),
@@ -999,7 +1010,8 @@ jobs:
               sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
                   "-i", "color=c=%s:s=%dx%d" % (BAR_COLOUR, W, TICKER_H), "-vf",
                   "drawbox=x=0:y=0:w=%d:h=4:color=0xC9A227:t=fill" % W, "-frames:v", "1", bar_png])
-              log("ticker: %d headlines, strip %dpx; viewport %dpx; clear gap %dpx" % (len(headlines), tick_w, TICKER_VIEW_W, TICKER_GAP))
+              log("ticker: %d headlines x %d copies, strip %dpx; viewport %dpx; clear gap %dpx"
+                  % (len(headlines), copies, tick_w, TICKER_VIEW_W, TICKER_GAP))
           
           # ---------------------------------------------------------------- ffmpeg
           inputs = []
