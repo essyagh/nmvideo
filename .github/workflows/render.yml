@@ -3,6 +3,14 @@ name: NM News 24 - render video
 on:
   workflow_dispatch:
     inputs:
+      size:
+        description: "Choose video size"
+        type: choice
+        required: true
+        default: "9:16 vertical"
+        options:
+          - "9:16 vertical"
+          - "16:9 horizontal"
       title:
         description: "Video title (optional)"
         required: false
@@ -146,6 +154,7 @@ jobs:
           TICKTAG: ${{ github.event.inputs.tickertag || github.event.client_payload.tickertag }}
           DATE: ${{ github.event.inputs.date || github.event.client_payload.date }}
           CAPTIONS: ${{ github.event.inputs.captions || github.event.client_payload.captions }}
+          ORIENTATION: ${{ github.event.inputs.size || github.event.client_payload.size || '9:16 vertical' }}
         run: |
           cat > render.py <<'RENDER_PY_EOF'
           #!/usr/bin/env python3
@@ -163,25 +172,34 @@ jobs:
           import time
           import urllib.parse
           import urllib.request
-
-          W, H, FPS = 1920, 1080, 30
-          NORM_W, NORM_H = 2112, 1188   # 1.1x headroom for the slow zoom
+          
+          ORIENTATION = (os.environ.get("ORIENTATION") or "9:16 vertical").strip()
+          if ORIENTATION == "16:9 horizontal":
+              W, H = 1920, 1080
+          else:
+              ORIENTATION = "9:16 vertical"
+              W, H = 1080, 1920
+          FPS = 30
+          NORM_W, NORM_H = int(round(W * 1.1)), int(round(H * 1.1))  # 1.1x zoom headroom
+          VERTICAL = ORIENTATION == "9:16 vertical"
+          TICKER_H = 128 if VERTICAL else 120
+          BAND_H = 210 if VERTICAL else 168
           UA = "NMNews24-render/1.0 (github-actions)"
           FONT_URLS = [
               "https://raw.githubusercontent.com/google/fonts/main/ofl/cairo/Cairo%5Bslnt%2Cwght%5D.ttf",
               "https://raw.githubusercontent.com/google/fonts/main/ofl/amiri/Amiri-Bold.ttf",
           ]
           LICENSE_OK = ("cc0", "public domain", "pd-", "cc by", "cc-by", "attribution")
-
-
+          
+          
           def env(key, default=""):
               return (os.environ.get(key) or default).strip()
-
-
+          
+          
           def log(msg):
               print(msg, flush=True)
-
-
+          
+          
           def sh(cmd):
               r = subprocess.run(cmd, capture_output=True, text=True)
               if r.returncode != 0:
@@ -189,8 +207,8 @@ jobs:
                   sys.stderr.write((r.stderr or "")[-2500:])
                   raise SystemExit("FAILED: %s" % " ".join(cmd[:6]))
               return r
-
-
+          
+          
           # ---------------------------------------------------------------- inputs
           TITLE = env("TITLE")
           SCRIPT = env("SCRIPT")
@@ -217,7 +235,7 @@ jobs:
               WANT_DUR = float(env("DURATION", "0") or 0)
           except ValueError:
               WANT_DUR = 0.0
-
+          
           if not SCRIPT:
               SCRIPT = ("أعلنت السلطات المحلية اليوم عن سلسلة من الإجراءات الجديدة التي ستدخل حيز التنفيذ "
                         "بداية من الأسبوع المقبل. وتشمل الخطة تحسين الطرق والإنارة العمومية في عدد من "
@@ -228,16 +246,17 @@ jobs:
               TITLE = "نشرة أخبار"
           if not TOPICS:
               TOPICS = "Morocco,Casablanca,Rabat"
-
+          
           os.makedirs("work", exist_ok=True)
           os.makedirs("fonts", exist_ok=True)
           os.makedirs("out", exist_ok=True)
-
+          
           log("=== NM NEWS 24 render ===")
           log("title: %s" % TITLE)
+          log("orientation: %s (%dx%d)" % (ORIENTATION, W, H))
           log("script chars: %d" % len(SCRIPT))
-
-
+          
+          
           # ---------------------------------------------------------------- font
           def get_font():
               for url in FONT_URLS:
@@ -256,12 +275,12 @@ jobs:
                   except Exception as e:
                       log("font download failed (%s): %s" % (url.rsplit("/", 1)[-1], e))
               return ""
-
-
+          
+          
           FONT_PATH = get_font()
           FONT_NAME = "Cairo" if FONT_PATH.endswith("Cairo.ttf") else ("Amiri" if FONT_PATH else "DejaVu Sans")
-
-
+          
+          
           # ---------------------------------------------------------------- audio
           def get_audio():
               cand = ""
@@ -288,13 +307,13 @@ jobs:
                   except ValueError:
                       log("audio unreadable, ignoring")
               return "", 0.0
-
-
+          
+          
           AUDIO, AUDIO_LEN = get_audio()
           TOTAL = AUDIO_LEN or (WANT_DUR if WANT_DUR > 0 else NPHOTOS * 5.0)
           TOTAL = max(8.0, min(600.0, TOTAL))
           log("audio: %s | total video: %.1fs" % (AUDIO or "none", TOTAL))
-
+          
           # shot length 4-6 s, images cycle if the voice-over is long
           NSHOT = max(NPHOTOS, int(math.ceil(TOTAL / 6.0)))
           SHOT = TOTAL / NSHOT
@@ -302,8 +321,8 @@ jobs:
               NSHOT -= 1
               SHOT = TOTAL / NSHOT
           log("shots: %d x %.2fs" % (NSHOT, SHOT))
-
-
+          
+          
           # ---------------------------------------------------------------- photos
           def api(params, tries=3):
               url = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(params)
@@ -316,15 +335,15 @@ jobs:
                       log("commons api retry %d: %s" % (i + 1, e))
                       time.sleep(1.5 * (i + 1))
               return {}
-
-
+          
+          
           def credit_of(ii):
               em = ii.get("extmetadata") or {}
-
+          
               def g(k):
                   v = (em.get(k) or {}).get("value", "") or ""
                   return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", html.unescape(str(v)))).strip()
-
+          
               def clean_artist(s):
                   s = re.sub(r"\s+", " ", s).strip()
                   s = re.sub(r"^(this (photo|image|file) (was )?(taken|made|created|uploaded) by|photo(graph)? by)\s+",
@@ -333,23 +352,23 @@ jobs:
                   if len(s) > 70:
                       s = s[:70].rsplit(" ", 1)[0] + "…"
                   return s or "Unknown"
-
+          
               return {"artist": clean_artist(g("Artist") or g("Credit")),
                       "license": g("LicenseShortName") or "see file page",
                       "license_url": g("LicenseUrl"),
                       "page": ii.get("descriptionurl") or ii.get("url") or ""}
-
-
+          
+          
           def usable(ii):
               lic = credit_of(ii)["license"].lower()
               if ii.get("width", 0) < 1200 or not ii.get("thumburl"):
                   return False
               return any(t in lic for t in LICENSE_OK) and "non-free" not in lic
-
-
+          
+          
           BAD_TITLE = re.compile(r"\b(map|maps|diagram|chart|logo|flag|seal|coat of arms|graph|schema|icon|poster|stamp|coin|screenshot)\b", re.I)
-
-
+          
+          
           def collect(pages, found, seen):
               for p in pages:
                   if len(found) >= 60:
@@ -365,8 +384,8 @@ jobs:
                   seen.add(pid)
                   found.append({"url": ii["thumburl"], "credit": credit_of(ii),
                                 "title": title, "w": w, "h": h})
-
-
+          
+          
           def search_topic(topic, per=8):
               found, seen = [], set()
               collect(list((api({"action": "query", "format": "json", "generator": "search",
@@ -381,8 +400,8 @@ jobs:
                                      "iiurlwidth": W}
                                     ).get("query") or {}).get("pages", {}).values()), found, seen)
               return found
-
-
+          
+          
           def by_title(names):
               out = []
               for n in names:
@@ -395,8 +414,8 @@ jobs:
                           out.append({"url": ii["thumburl"], "credit": credit_of(ii),
                                       "title": p.get("title", t), "w": ii.get("width"), "h": ii.get("height")})
               return out
-
-
+          
+          
           pool = []
           if PHOTOS_IN:
               items = [x.strip() for x in PHOTOS_IN.replace("\n", ",").split(",") if x.strip()]
@@ -414,14 +433,14 @@ jobs:
               got = search_topic(t)
               log("topic %-18s -> %d usable photos" % (t, len(got)))
               pool += got
-
+          
           seen_url = set()
           pool = [p for p in pool if not (p["url"] in seen_url or seen_url.add(p["url"]))]
           landscape = [p for p in pool if (p.get("w") or 0) >= (p.get("h") or 0)]
           if len(landscape) >= NPHOTOS:
               pool = landscape
           chosen = pool[:NPHOTOS]
-
+          
           if pool:
               while len(chosen) < NPHOTOS:
                   chosen.append(dict(pool[len(chosen) % len(pool)]))
@@ -432,8 +451,8 @@ jobs:
                                             "license": "n/a", "license_url": "", "page": ""},
                                  "w": W, "h": H})
           log("photos selected: %d" % len(chosen))
-
-
+          
+          
           def grab(idx, item):
               """download one photo; None if it could not be fetched"""
               raw = "work/src%02d.jpg" % idx
@@ -448,8 +467,8 @@ jobs:
                       log("photo %02d attempt %d failed: %s" % (idx + 1, attempt + 1, str(e)[:110]))
                       time.sleep(2 + 3 * attempt)
               return None
-
-
+          
+          
           def stock_photo(idx):
               """last resort before a plain gradient: a real photo from Lorem Picsum (Unsplash licence)"""
               raw = "work/src%02d.jpg" % idx
@@ -464,8 +483,8 @@ jobs:
               except Exception as e:
                   log("stock photo failed: %s" % str(e)[:100])
               return None
-
-
+          
+          
           def placeholder(idx):
               raw = "work/src%02d.jpg" % idx
               c0 = ["0x0b2545", "0x1d3557", "0x14213d", "0x22223b"][idx % 4]
@@ -474,8 +493,8 @@ jobs:
                   "gradients=s=%dx%d:c0=%s:c1=%s:n=2:d=1" % (W, H, c0, c1),
                   "-frames:v", "1", "-q:v", "3", raw])
               return raw
-
-
+          
+          
           normalized, used, placeholders = [], [], 0
           for i, item in enumerate(chosen):
               src = grab(i, item) if item["url"] else None
@@ -505,7 +524,7 @@ jobs:
               normalized.append(dst)
               used.append({"path": dst, "credit": credit, "title": title})
               time.sleep(0.7)
-
+          
           credits = []
           for i, u in enumerate(used):
               c = u["credit"]
@@ -518,8 +537,8 @@ jobs:
           open("work/credits.txt", "w", encoding="utf-8").write(credit_txt)
           open("out/credits.txt", "w", encoding="utf-8").write(credit_txt)
           log("\n" + credit_txt)
-
-
+          
+          
           # ---------------------------------------------------------------- graphics
           def sentences(text):
               text = re.sub(r"\s+", " ", text.replace("\n", " ")).strip()
@@ -537,46 +556,50 @@ jobs:
                   if p:
                       out.append(p)
               return out
-
-
+          
+          
           def ass_time(t):
               t = max(0.0, t)
               h = int(t // 3600)
               m = int((t % 3600) // 60)
               s = t % 60
               return "%d:%02d:%05.2f" % (h, m, s)
-
-
+          
+          
+          CAPTION_FS = 58 if VERTICAL else 74
+          CAPTION_MARGIN = TICKER_H + BAND_H + (44 if VERTICAL else 36)
+          TICKER_BASE_FS = 62 if VERTICAL else 88
           HEAD = """[Script Info]
           ScriptType: v4.00+
           PlayResX: %d
           PlayResY: %d
           WrapStyle: 0
           ScaledBorderAndShadow: yes
-
+          
           [V4+ Styles]
           Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-          Style: Sub,%s,58,&H00FFFFFF,&H000000FF,&H00101010,&H96000000,-1,0,0,0,100,100,0,0,1,3,2,2,80,80,270,1
-          Style: Tick,%s,64,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+          Style: Sub,%s,%d,&H00FFFFFF,&H000000FF,&H00101010,&H96000000,-1,0,0,0,100,100,0,0,1,3,2,2,80,80,%d,1
+          Style: Tick,%s,%d,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
           Style: Txt,%s,40,&H00FFFFFF,&H000000FF,&H00101010,&H00000000,-1,0,0,0,100,100,0,0,1,2,0,5,0,0,0,1
           Style: Tag,%s,40,&H00FFFFFF,&H000000FF,&H00101010,&H00000000,-1,0,0,0,100,100,0,0,1,3,1,7,0,0,0,1
-
+          
           [Events]
           Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-          """ % (W, H, FONT_NAME, FONT_NAME, FONT_NAME, FONT_NAME)
-
-          BAR_TOP = H - 96
-          BAND_TOP = BAR_TOP - 138
+          """ % (W, H, FONT_NAME, CAPTION_FS, CAPTION_MARGIN, FONT_NAME, TICKER_BASE_FS, FONT_NAME, FONT_NAME)
+          
+          BAR_TOP = H - TICKER_H
+          BAND_TOP = BAR_TOP - BAND_H
           BAR_COLOUR = "0xB31E22"
           NAVY = "&H00331B0E"
           NAVY2 = "&H003C2012"
           RED = "&H002E10C8"
           GOLD = "&H0027A2C9"
           WHITE = "&H00FFFFFF"
-
+          RULE_THICK = 6 if VERTICAL else 5
+          LOGO_H = 62 if VERTICAL else 80
+          
           events = []
-
-
+          
           def rrect_path(x, y, w, h, r):
               if r <= 0:
                   return "m %d %d l %d %d %d %d %d %d" % (x, y, x + w, y, x + w, y + h, x, y + h)
@@ -590,23 +613,23 @@ jobs:
                    "l %.0f %.0f" % (x, y + r),
                    "b %.0f %.0f %.0f %.0f %.0f %.0f" % (x, y + r - k, x + r - k, y, x + r, y)]
               return " ".join(p)
-
-
+          
+          
           def box(x, y, w, h, r, colour, t0, t1):
               events.append("Dialogue: 0,%s,%s,Txt,,0,0,0,,{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c%s}%s{\\p0}"
                             % (ass_time(t0), ass_time(t1), colour, rrect_path(int(x), int(y), int(w), int(h), r)))
-
-
+          
+          
           def label(cx, cy, text, size, colour, t0, t1, bold=1, outline=2):
               events.append("Dialogue: 1,%s,%s,Txt,,0,0,0,,{\\an5\\pos(%d,%d)\\fs%d\\b%d\\1c%s\\bord%d\\shad0}%s"
                             % (ass_time(t0), ass_time(t1), int(cx), int(cy), size, bold, colour, outline, text))
-
-
+          
+          
           def rule(x1, x2, y, t0, t1, colour=GOLD):
               events.append("Dialogue: 0,%s,%s,Txt,,0,0,0,,{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c%s}m %d %d l %d %d %d %d %d %d{\\p0}"
                             % (ass_time(t0), ass_time(t1), colour, int(x1), int(y), int(x2), int(y), int(x2), int(y) + 3, int(x1), int(y) + 3))
-
-
+          
+          
           def has_text(png, x, y, w=40, h=140):
               r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "info", "-i", png, "-vf",
                                   "crop=%d:%d:%d:%d,signalstats,metadata=print:key=lavfi.signalstats.YMAX"
@@ -614,8 +637,8 @@ jobs:
                                  capture_output=True, text=True)
               m = re.search(r"YMAX=(\d+)", r.stderr)
               return bool(m) and int(m.group(1)) > 100
-
-
+          
+          
           def band_width(png, y0, h=140):
               lo, hi = 0, W
               while hi - lo > 40:
@@ -625,8 +648,8 @@ jobs:
                   else:
                       hi = mid
               return min(W, lo + 40)
-
-
+          
+          
           def measure_batch(items):
               """one render for up to 5 short strings, then measure each drawn width for real"""
               if not items:
@@ -643,62 +666,153 @@ jobs:
                   "-i", "color=c=black:s=%dx%d" % (W, H), "-vf", "ass=work/m.ass:fontsdir=fonts",
                   "-frames:v", "1", png])
               return [band_width(png, y - 70, 140) for y in ys]
-
-
+          
+          
           def measure_all(items):
               out = []
               for i in range(0, len(items), 5):
                   out += measure_batch(items[i:i + 5])
               return out
-
-
-          TOPIC_FS, BADGE_FS, KICK_FS = 52, 46, 62
-          DATE_FS = 30
-          HEAD_FS, SUB_FS, TAG_FS, BAND_FS = 96, 68, 42, 50
-
-          w_topic, w_badge, w_kicker, w_head, w_sub, w_tag, w_band, w_date = measure_all(
-              [(TOPIC, TOPIC_FS), (BADGE, BADGE_FS), (KICKER, KICK_FS), (HEADLINE, HEAD_FS),
-               (SUBLINE, SUB_FS), (TAGLINE, TAG_FS), (BANDLINE, BAND_FS), (DATE, DATE_FS)])
-
+          
+          
+          MARGIN_X = 36 if VERTICAL else 44
+          TOPIC_FS = 62 if VERTICAL else 74
+          BADGE_FS = 54 if VERTICAL else 64
+          KICK_FS = 64 if VERTICAL else 86
+          DATE_FS = 42 if VERTICAL else 48
+          HEAD_FS = 88 if VERTICAL else 122
+          SUB_FS = 56 if VERTICAL else 86
+          TAG_FS = 48 if VERTICAL else 60
+          BAND_FS = 48 if VERTICAL else 64
+          TICKTAG_FS = 48 if VERTICAL else 60
+          TICK_SPEED = 145.0 if VERTICAL else 190.0
+          TAGTAB_W = 180 if VERTICAL else 220
+          TICKER_GAP = 38 if VERTICAL else 48
+          TICKER_VIEW_W = W - TAGTAB_W - TICKER_GAP
+          
+          if VERTICAL:
+              CARD_W, CARD_H = W - 104, 520
+              CARD_X, CARD_Y = (W - CARD_W) // 2, 710
+              TOPIC_H, BADGE_H = 78, 54
+              DATE_Y, DATE_H = 142, 60
+              BAND_TAG_Y, BAND_TAG_H = BAND_TOP + 14, 58
+              BANDLINE_Y = BAND_TOP + 140
+              MAX_HEAD_LINES, MAX_SUB_LINES, MAX_BAND_LINES = 2, 2, 2
+          else:
+              CARD_W, CARD_H = 1260, 320
+              CARD_X, CARD_Y = 330, 460
+              TOPIC_H, BADGE_H = 84, 60
+              DATE_Y, DATE_H = 148, 64
+              BAND_TAG_Y, BAND_TAG_H = BAND_TOP + 14, 58
+              BANDLINE_Y = BAND_TOP + 114
+              MAX_HEAD_LINES, MAX_SUB_LINES, MAX_BAND_LINES = 1, 1, 1
+          
+          
+          def fit_single(text, size, max_width, minimum=22):
+              if not text:
+                  return size, 0
+              width = measure_batch([(text, size)])[0]
+              while width > max_width and size > minimum:
+                  if width > 0:
+                      size = max(minimum, min(size - 2, int(size * max_width / width) - 1))
+                  else:
+                      size = max(minimum, size - 2)
+                  width = measure_batch([(text, size)])[0]
+              return size, width
+          
+          
+          def fit_wrapped(text, size, max_width, max_lines=2, minimum=34):
+              words = re.sub(r"\s+", " ", text).strip().split(" ") if text.strip() else []
+              if not words:
+                  return text, size, 0
+              while True:
+                  lines, current = [], ""
+                  for word in words:
+                      candidate = (current + " " + word).strip()
+                      width = measure_batch([(candidate, size)])[0]
+                      if current and width > max_width:
+                          lines.append(current)
+                          current = word
+                      else:
+                          current = candidate
+                  if current:
+                      lines.append(current)
+                  widths = measure_all([(line, size) for line in lines])
+                  if len(lines) <= max_lines and (not widths or max(widths) <= max_width):
+                      return r"\N".join(lines), size, max(widths or [0])
+                  if size <= minimum:
+                      return r"\N".join(lines), size, max(widths or [0])
+                  size = max(minimum, size - 2)
+          
+          
+          TOPIC_MAX = W - 2 * MARGIN_X - (220 if VERTICAL else 300)
+          TOPIC_FS, w_topic = fit_single(TOPIC, TOPIC_FS, TOPIC_MAX, 30)
+          BADGE_FS, w_badge = fit_single(BADGE, BADGE_FS, W - 2 * MARGIN_X - 24, 28)
+          DATE_FS, w_date = fit_single(DATE, DATE_FS, W - 2 * MARGIN_X - 52, 24)
+          KICK_FS, w_kicker = fit_single(KICKER, KICK_FS, CARD_W - 72, 30)
+          HEADLINE_DRAW, HEAD_FS, w_head = fit_wrapped(HEADLINE, HEAD_FS, CARD_W - 112, MAX_HEAD_LINES, 38)
+          SUBLINE_DRAW, SUB_FS, w_sub = fit_wrapped(SUBLINE, SUB_FS, CARD_W - 112, MAX_SUB_LINES, 30)
+          TAG_FS, w_tag = fit_single(TAGLINE, TAG_FS, W - 2 * MARGIN_X - 30, 26)
+          BANDLINE_DRAW, BAND_FS, w_band = fit_wrapped(BANDLINE, BAND_FS, W - 2 * MARGIN_X - 32, MAX_BAND_LINES, 28)
+          
           now0, now1 = 0.25, max(1.0, TOTAL - 0.15)
           card1 = min(9.5, TOTAL * 0.55)
-
-          # top-left: navy topic box with a gold hairline, red badge underneath
-          box(44, 30, w_topic + 150, 62, 10, GOLD, now0, now1)
-          box(47, 33, w_topic + 144, 56, 8, NAVY2, now0, now1)
-          label(44 + (w_topic + 150) / 2.0, 61, TOPIC, TOPIC_FS, WHITE, now0, now1)
-          box(44, 102, w_badge + 78, 40, 6, RED, now0, now1)
-          label(44 + (w_badge + 78) / 2.0, 122, BADGE, BADGE_FS, WHITE, now0, now1)
-
-          # right side date box: navy with a gold hairline
-          box(1876 - (w_date + 64), 148, w_date + 64, 54, 6, GOLD, now0, now1)
-          box(1879 - (w_date + 64), 151, w_date + 58, 48, 4, NAVY2, now0, now1)
-          label(1876 - (w_date + 64) / 2.0, 175, DATE, DATE_FS, WHITE, now0, now1)
-
-          # centre headline card: red pill straddling the panel top edge
-          box(330, 507, 1260, 258, 8, GOLD, 0.6, card1)
-          box(333, 510, 1254, 252, 6, NAVY, 0.6, card1)
-          box(960 - (w_kicker + 270) / 2.0, 463, w_kicker + 270, 66, 33, RED, 0.5, card1)
-          label(960, 496, KICKER, KICK_FS, WHITE, 0.5, card1)
-          label(960, 600, HEADLINE, HEAD_FS, WHITE, 0.6, card1)
-          rule(960 - min(w_head * 0.5 + 20, 500), 960 + min(w_head * 0.5 + 20, 500), 668, 0.7, card1)
-          label(960, 720, SUBLINE, SUB_FS, GOLD, 0.7, card1)
-
-          # lower band: gold hairline, navy panel, red tag top-right, context line
-          box(0, BAND_TOP, W, 3, 0, GOLD, now0, now1)
-          box(0, BAND_TOP + 3, W, 138 - 3, 0, NAVY, now0, now1)
-          box(W - 45, BAND_TOP + 3, 3, 135, 0, GOLD, now0, now1)
-          box(W - 42, BAND_TOP + 3, 42, 135, 0, RED, now0, now1)
-          box(1846 - (w_tag + 120), BAND_TOP + 14, w_tag + 120, 44, 7, RED, now0, now1)
-          label(1846 - (w_tag + 120) / 2.0 - 12, BAND_TOP + 36, TAGLINE, TAG_FS, WHITE, now0, now1)
-          label(960, BAND_TOP + 96, BANDLINE, BAND_FS, WHITE, now0, now1)
-
-          if os.path.exists("assets/logo.png"):
-              pass
+          center_x = W / 2.0
+          
+          # Top-left topic panel and red label.
+          topic_box_w = min(w_topic + (112 if VERTICAL else 150), W - 2 * MARGIN_X - (180 if VERTICAL else 250))
+          box(MARGIN_X, 30, topic_box_w, TOPIC_H, 10, GOLD, now0, now1)
+          box(MARGIN_X + 3, 33, topic_box_w - 6, TOPIC_H - 6, 8, NAVY2, now0, now1)
+          label(MARGIN_X + topic_box_w / 2.0, 30 + TOPIC_H / 2.0, TOPIC, TOPIC_FS, WHITE, now0, now1)
+          badge_y = 30 + TOPIC_H + 10
+          badge_w = min(w_badge + (62 if VERTICAL else 78), W - 2 * MARGIN_X)
+          box(MARGIN_X, badge_y, badge_w, BADGE_H, 7, RED, now0, now1)
+          label(MARGIN_X + badge_w / 2.0, badge_y + BADGE_H / 2.0, BADGE, BADGE_FS, WHITE, now0, now1)
+          
+          # Date cell under the logo at the upper-right.
+          date_w = min(w_date + (50 if VERTICAL else 64), W - 2 * MARGIN_X)
+          date_x = W - MARGIN_X - date_w
+          box(date_x, DATE_Y, date_w, DATE_H, 7, GOLD, now0, now1)
+          box(date_x + 3, DATE_Y + 3, date_w - 6, DATE_H - 6, 5, NAVY2, now0, now1)
+          label(date_x + date_w / 2.0, DATE_Y + DATE_H / 2.0, DATE, DATE_FS, WHITE, now0, now1)
+          
+          # Center headline card. Portrait uses a taller card with more open photo space above and below.
+          box(CARD_X, CARD_Y, CARD_W, CARD_H, 10 if VERTICAL else 8, GOLD, 0.6, card1)
+          box(CARD_X + 3, CARD_Y + 3, CARD_W - 6, CARD_H - 6, 8 if VERTICAL else 6, NAVY, 0.6, card1)
+          kicker_h = 62 if VERTICAL else 70
+          kicker_w = min(w_kicker + (142 if VERTICAL else 270), CARD_W - 54)
+          kicker_y = CARD_Y - (44 if VERTICAL else 44)
+          box(center_x - kicker_w / 2.0, kicker_y, kicker_w, kicker_h, kicker_h / 2, RED, 0.5, card1)
+          label(center_x, kicker_y + kicker_h / 2.0, KICKER, KICK_FS, WHITE, 0.5, card1)
+          if VERTICAL:
+              head_y = CARD_Y + 142
+              rule_y = CARD_Y + 276
+              sub_y = CARD_Y + 388
           else:
-              events.append("Dialogue: 1,%s,%s,Tag,,0,0,0,,{\\an9\\pos(1876,30)\\bord3\\shad0}NM NEWS 24"
-                            % (ass_time(0.2), ass_time(now1)))
-
+              head_y, rule_y, sub_y = 600, 668, 720
+          label(center_x, head_y, HEADLINE_DRAW, HEAD_FS, WHITE, 0.6, card1)
+          rule_half = min(w_head * 0.5 + (24 if VERTICAL else 20), CARD_W / 2.0 - (58 if VERTICAL else 70))
+          rule(center_x - rule_half, center_x + rule_half, rule_y, 0.7, card1)
+          label(center_x, sub_y, SUBLINE_DRAW, SUB_FS, GOLD, 0.7, card1)
+          
+          # Lower band and ticker stay separated in both aspect ratios.
+          box(0, BAND_TOP, W, 3, 0, GOLD, now0, now1)
+          box(0, BAND_TOP + 3, W, BAND_H - 3, 0, NAVY, now0, now1)
+          accent_w = 28 if VERTICAL else 45
+          box(W - accent_w - 3, BAND_TOP + 3, 3, BAND_H - 3, 0, GOLD, now0, now1)
+          box(W - accent_w, BAND_TOP + 3, accent_w, BAND_H - 3, 0, RED, now0, now1)
+          band_tag_w = min(w_tag + (88 if VERTICAL else 120), W - 2 * MARGIN_X)
+          band_tag_right = W - MARGIN_X if VERTICAL else W - 74
+          band_tag_x = band_tag_right - band_tag_w
+          box(band_tag_x, BAND_TAG_Y, band_tag_w, BAND_TAG_H, 8, RED, now0, now1)
+          label(band_tag_x + band_tag_w / 2.0, BAND_TAG_Y + BAND_TAG_H / 2.0, TAGLINE, TAG_FS, WHITE, now0, now1)
+          label(center_x, BANDLINE_Y, BANDLINE_DRAW, BAND_FS, WHITE, now0, now1)
+          
+          if not os.path.exists("assets/logo.png"):
+              logo_fs = 42 if VERTICAL else 46
+              events.append("Dialogue: 1,%s,%s,Tag,,0,0,0,,{\\an9\\pos(%d,30)\\fs%d\\bord3\\shad0}NM NEWS 24"
+                            % (ass_time(0.2), ass_time(now1), W - MARGIN_X, logo_fs))
+          
           sents = sentences(SCRIPT)
           if CAPTIONS.lower() in ("1", "on", "yes", "true") and sents:
               weights = [max(12, len(s)) for s in sents]
@@ -709,51 +823,54 @@ jobs:
                   events.append("Dialogue: 2,%s,%s,Sub,,0,0,0,,%s"
                                 % (ass_time(t), ass_time(min(TOTAL - 0.2, t + dur)), s.replace("\n", " ")))
                   t += dur
-
+          
           open("work/subs.ass", "w", encoding="utf-8").write(HEAD + "\n".join(events) + "\n")
           log("graphics: topic=%dpx head=%dpx tag=%dpx, captions=%s" % (w_topic, w_head, w_tag, CAPTIONS or "off"))
-
-
+          
+          
           # ---------------------------------------------------------------- ticker strip
-          def strip_png(text, name, colour=BAR_COLOUR, size=64, pad=0):
-              mk = (HEAD.replace("PlayResY: %d" % H, "PlayResY: 96")
-                        .replace("Style: Tick,%s,64," % FONT_NAME, "Style: Tick,%s,%d," % (FONT_NAME, size)))
-              ev = ("Dialogue: 0,0:00:00.00,0:00:05.00,Tick,,0,0,0,,{\\an4\\q2\\pos(0,48)}" + text)
+          def strip_png(text, name, colour=BAR_COLOUR, size=None):
+              size = size or TICKER_BASE_FS
+              mk = (HEAD.replace("PlayResY: %d" % H, "PlayResY: %d" % TICKER_H)
+                        .replace("Style: Tick,%s,%d," % (FONT_NAME, TICKER_BASE_FS),
+                                 "Style: Tick,%s,%d," % (FONT_NAME, size)))
+              ev = ("Dialogue: 0,0:00:00.00,0:00:05.00,Tick,,0,0,0,,{\\an4\\b1\\q2\\pos(0,%d)\\fs%d}" % (TICKER_H // 2, size) + text)
               open("work/t.ass", "w", encoding="utf-8").write(mk + ev + "\n")
               out = "work/%s.png" % name
               sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-                  "-i", "color=c=%s:s=%dx96" % (colour, W), "-vf", "ass=work/t.ass:fontsdir=fonts",
+                  "-i", "color=c=%s:s=%dx%d" % (colour, W, TICKER_H), "-vf", "ass=work/t.ass:fontsdir=fonts",
                   "-frames:v", "1", out])
               return out
-
-
+          
           headlines = [h.strip() for h in TICKER.split("|") if h.strip()]
-          TICK_SPEED = 190.0
-          tick_png, tick_w, bar_png, tag_png = "", 0, "", ""
+          tick_png, tick_w, tag_png, ticker_mov = "", 0, "", ""
           if headlines:
-              # widths of the headlines, measured once in a batch
-              hw = []
-              for i in range(0, len(headlines), 5):
-                  hw += measure_batch([(h, 64) for h in headlines[i:i + 5]])
+              ticker_items = []
+              for h in headlines:
+                  fs, width = fit_single(h, TICKER_BASE_FS, TICKER_VIEW_W - 36, 30 if VERTICAL else 38)
+                  ticker_items.append((h, fs, width))
               parts, widths = [], []
-              for n, h in enumerate(headlines):
-                  src = strip_png(h, "h%d_raw" % n)
-                  w = hw[n] if n < len(hw) else min(W, len(h) * 14)
+              for n, (h, fs, width) in enumerate(ticker_items):
+                  src = strip_png(h, "h%d_raw" % n, size=fs)
+                  w = max(1, min(width, TICKER_VIEW_W - 36))
                   part = "work/h%d.png" % n
                   sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", src, "-vf",
-                      "crop=%d:96:0:0,pad=%d:96:0:0:%s" % (w, w + 56, BAR_COLOUR),
+                      "crop=%d:%d:0:0,pad=%d:%d:0:0:%s" % (w, TICKER_H, w + 56, TICKER_H, BAR_COLOUR),
                       "-frames:v", "1", part])
                   parts.append(part)
                   widths.append(w + 56)
-              # gold diamond separator
+              # Gold diamond separator, centered vertically in the ticker.
               sep = "work/sep.png"
-              sep_ass = (HEAD.replace("PlayResX: %d" % W, "PlayResX: 68").replace("PlayResY: %d" % H, "PlayResY: 96")
-                             .replace("Style: Tick,%s,64," % FONT_NAME, "Style: Tick,%s,10," % FONT_NAME))
+              sep_ass = (HEAD.replace("PlayResX: %d" % W, "PlayResX: 68").replace("PlayResY: %d" % H, "PlayResY: %d" % TICKER_H)
+                             .replace("Style: Tick,%s,%d," % (FONT_NAME, TICKER_BASE_FS), "Style: Tick,%s,10," % FONT_NAME))
+              cy = TICKER_H // 2
+              r = 18 if VERTICAL else 18
               sep_ass += ("Dialogue: 0,0:00:00.00,0:00:05.00,Txt,,0,0,0,,"
-                          "{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c%s}m 34 30 l 50 48 l 34 66 l 18 48{\\p0}\n" % GOLD)
+                          "{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c%s}m 34 %d l 50 %d l 34 %d l 18 %d{\\p0}\n"
+                          % (GOLD, cy-r, cy, cy+r, cy))
               open("work/sep.ass", "w", encoding="utf-8").write(sep_ass)
               sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-                  "-i", "color=c=%s:s=68x96" % BAR_COLOUR, "-vf", "ass=work/sep.ass:fontsdir=fonts",
+                  "-i", "color=c=%s:s=68x%d" % (BAR_COLOUR, TICKER_H), "-vf", "ass=work/sep.ass:fontsdir=fonts",
                   "-frames:v", "1", sep])
               order = []
               for part in reversed(parts):
@@ -766,24 +883,38 @@ jobs:
               sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"] + ins +
                  ["-filter_complex", "".join("[%d:v]" % i for i in range(len(order))) + "hstack=inputs=%d" % len(order),
                   "-frames:v", "1", tick_png])
-              bar_png = "work/bar.png"
-              sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-                  "-i", "color=c=%s:s=%dx96" % (BAR_COLOUR, W), "-vf",
-                  "drawbox=x=0:y=0:w=%d:h=3:color=0xC9A227:t=fill" % W, "-frames:v", "1", bar_png])
-              # fixed "عاجل" tab on the right end of the bar
+              # Fixed "عاجل" tab at the right end of the ticker.
               tag_png = "work/tagtab.png"
-              tag_ass = (HEAD.replace("PlayResX: %d" % W, "PlayResX: 200").replace("PlayResY: %d" % H, "PlayResY: 96")
-                             .replace("Style: Tick,%s,64," % FONT_NAME, "Style: Tick,%s,44," % FONT_NAME))
-              tag_ass += ("Dialogue: 0,0:00:00.00,0:00:05.00,Tick,,0,0,0,,{\\an5\\pos(100,48)}" + TICKTAG + "\n")
+              tag_ass = (HEAD.replace("PlayResX: %d" % W, "PlayResX: %d" % TAGTAB_W).replace("PlayResY: %d" % H, "PlayResY: %d" % TICKER_H)
+                             .replace("Style: Tick,%s,%d," % (FONT_NAME, TICKER_BASE_FS),
+                                      "Style: Tick,%s,%d," % (FONT_NAME, TICKTAG_FS)))
+              tag_fs, tag_w = fit_single(TICKTAG, TICKTAG_FS, TAGTAB_W - 18, 28)
+              tag_ass += ("Dialogue: 0,0:00:00.00,0:00:05.00,Tick,,0,0,0,,{\\an5\\b1\\fs%d\\pos(%d,%d)}%s\n"
+                          % (tag_fs, TAGTAB_W // 2, TICKER_H // 2, TICKTAG))
               tag_ass += ("Dialogue: 0,0:00:00.00,0:00:05.00,Txt,,0,0,0,,"
-                          "{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c%s}m 0 0 l 4 0 l 4 96 l 0 96{\\p0}\n" % GOLD)
+                          "{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c%s}m 0 0 l 4 0 l 4 %d l 0 %d{\\p0}\n"
+                          % (GOLD, TICKER_H, TICKER_H))
               open("work/tag.ass", "w", encoding="utf-8").write(tag_ass)
               sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-                  "-i", "color=c=%s:s=200x96" % BAR_COLOUR, "-vf", "ass=work/tag.ass:fontsdir=fonts",
+                  "-i", "color=c=%s:s=%dx%d" % (BAR_COLOUR, TAGTAB_W, TICKER_H), "-vf", "ass=work/tag.ass:fontsdir=fonts",
                   "-frames:v", "1", tag_png])
-              log("ticker: %d headlines, strip %dpx" % (len(headlines), tick_w))
-
-
+              # Pre-render a clipped scrolling band. The urgent tab occupies a separate fixed cell.
+              ticker_mov = "work/ticker-scroll.mp4"
+              ticker_graph = ("[1:v][0:v]overlay=x='W-mod(t*%d,W+%d)':y=0:format=auto,"
+                              "drawbox=x=0:y=0:w=iw:h=4:color=0xC9A227:t=fill[tout]"
+                              % (int(TICK_SPEED), TICKER_VIEW_W + tick_w))
+              sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                  "-loop", "1", "-framerate", str(FPS), "-i", tick_png,
+                  "-f", "lavfi", "-i", "color=c=%s:s=%dx%d:r=%d:d=%.3f" % (BAR_COLOUR, TICKER_VIEW_W, TICKER_H, FPS, TOTAL),
+                  "-filter_complex", ticker_graph, "-map", "[tout]", "-t", "%.3f" % TOTAL,
+                  "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "10", "-pix_fmt", "yuv420p", ticker_mov])
+              # Full-width bar supplies the clear red gap between the scrolling viewport and the fixed tab.
+              bar_png = "work/bar.png"
+              sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                  "-i", "color=c=%s:s=%dx%d" % (BAR_COLOUR, W, TICKER_H), "-vf",
+                  "drawbox=x=0:y=0:w=%d:h=4:color=0xC9A227:t=fill" % W, "-frames:v", "1", bar_png])
+              log("ticker: %d headlines, strip %dpx; viewport %dpx; clear gap %dpx" % (len(headlines), tick_w, TICKER_VIEW_W, TICKER_GAP))
+          
           # ---------------------------------------------------------------- ffmpeg
           inputs = []
           for i in range(NSHOT):
@@ -795,8 +926,8 @@ jobs:
               logo_idx = next_idx
               next_idx += 1
           tick_idx = None
-          if tick_png:
-              inputs += ["-i", tick_png]
+          if ticker_mov:
+              inputs += ["-i", ticker_mov]
               tick_idx = next_idx
               next_idx += 1
           bar_idx = None
@@ -814,7 +945,7 @@ jobs:
               inputs += ["-i", AUDIO]
               audio_idx = next_idx
               next_idx += 1
-
+          
           fc = []
           for i in range(NSHOT):
               frames = max(2, int(round(SHOT * FPS)))
@@ -827,12 +958,12 @@ jobs:
                   z, x, y = "1.09", "(iw-iw/zoom)*on/%d" % frames, "ih/2-(ih/zoom/2)"
               fc.append("[%d:v]zoompan=z='%s':x='%s':y='%s':d=%d:s=%dx%d:fps=%d,"
                         "setsar=1,format=yuv420p[v%d]" % (i, z, x, y, frames, W, H, FPS, i))
-
+          
           fc.append("".join("[v%d]" % i for i in range(NSHOT)) + "concat=n=%d:v=1:a=0[cat]" % NSHOT)
           last = "cat"
           if logo_idx is not None:
-              fc.append("[%d:v]scale=-1:70,format=rgba[lg]" % logo_idx)
-              fc.append("[%s][lg]overlay=W-w-34:26:format=auto[wl]" % last)
+              fc.append("[%d:v]scale=-1:%d,format=rgba[lg]" % (logo_idx, LOGO_H))
+              fc.append("[%s][lg]overlay=W-w-%d:26:format=auto[wl]" % (last, MARGIN_X))
               last = "wl"
           fc.append("[%s]ass=work/subs.ass:fontsdir=fonts[sub]" % last)
           last = "sub"
@@ -840,15 +971,15 @@ jobs:
               fc.append("[%s][%d:v]overlay=0:%d:format=auto[bar]" % (last, bar_idx, BAR_TOP))
               last = "bar"
           if tick_idx is not None:
-              fc.append("[%s][%d:v]overlay=x='W-mod(t*%d,%d)':y=%d:format=auto[tk]"
-                        % (last, tick_idx, int(TICK_SPEED), W + tick_w, BAR_TOP))
+              # The scrolling clip is limited to the left viewport and leaves a clear red gap.
+              fc.append("[%s][%d:v]overlay=0:%d:format=auto[tk]" % (last, tick_idx, BAR_TOP))
               last = "tk"
           if tag_idx is not None:
               fc.append("[%s][%d:v]overlay=W-w:%d:format=auto[vout]" % (last, tag_idx, BAR_TOP))
               last = "vout"
           if last != "vout":
               fc.append("[%s]null[vout]" % last)
-
+          
           out_mp4 = "out/nmnews.mp4"
           cmd = (["ffmpeg", "-y", "-hide_banner", "-loglevel", "warning", "-stats"] + inputs +
                  ["-filter_complex", ";".join(fc), "-map", "[vout]"])
@@ -864,8 +995,8 @@ jobs:
           sh(cmd)
           size = os.path.getsize(out_mp4) / 1048576.0
           log("done: %s (%.1f MB, %.0fs)" % (out_mp4, size, time.time() - t0))
-
-          meta = {"title": TITLE, "duration_seconds": round(TOTAL, 1), "shots": NSHOT,
+          
+          meta = {"title": TITLE, "orientation": ORIENTATION, "resolution": "%dx%d" % (W, H), "duration_seconds": round(TOTAL, 1), "shots": NSHOT,
                   "shot_seconds": round(SHOT, 2), "photos_real": NPHOTOS - placeholders,
                   "photos_placeholder": placeholders, "audio": bool(AUDIO),
                   "size_mb": round(size, 2), "rendered_utc": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())}
