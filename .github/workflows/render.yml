@@ -677,11 +677,6 @@ jobs:
                             % (ass_time(t0), ass_time(t1), int(x_right), int(y), size, bold, colour, outline, text))
           
           
-          def rule(x1, x2, y, t0, t1, colour=GOLD):
-              events.append("Dialogue: 0,%s,%s,Txt,,0,0,0,,{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c%s}m %d %d l %d %d %d %d %d %d{\\p0}"
-                            % (ass_time(t0), ass_time(t1), colour, int(x1), int(y), int(x2), int(y), int(x2), int(y) + 3, int(x1), int(y) + 3))
-          
-          
           def has_text(png, x, y, w=40, h=140):
               r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "info", "-i", png, "-vf",
                                   "crop=%d:%d:%d:%d,signalstats,metadata=print:key=lavfi.signalstats.YMAX"
@@ -732,8 +727,8 @@ jobs:
           BADGE_FS = 54 if VERTICAL else 64
           KICK_FS = 64 if VERTICAL else 86
           DATE_FS = 42 if VERTICAL else 48
-          HEAD_FS = 88 if VERTICAL else 122
-          SUB_FS = 56 if VERTICAL else 86
+          HEAD_FS = 88 if VERTICAL else 96
+          SUB_FS = 56 if VERTICAL else 60
           TAG_FS = 48 if VERTICAL else 60
           BAND_FS = 48 if VERTICAL else 64
           TICKTAG_FS = 48 if VERTICAL else 60
@@ -743,21 +738,17 @@ jobs:
           TICKER_VIEW_W = W - TAGTAB_W - TICKER_GAP
           
           if VERTICAL:
-              CARD_W, CARD_H = W - 104, 520
-              CARD_X, CARD_Y = (W - CARD_W) // 2, 710
               TOPIC_H, BADGE_H = 78, 54
               DATE_Y, DATE_H = 142, 60
               BAND_TAG_Y, BAND_TAG_H = BAND_TOP + 14, 58
               BANDLINE_Y = BAND_TOP + 140
-              MAX_HEAD_LINES, MAX_SUB_LINES, MAX_BAND_LINES = 2, 2, 2
+              MAX_BAND_LINES = 2
           else:
-              CARD_W, CARD_H = 1260, 320
-              CARD_X, CARD_Y = 330, 460
               TOPIC_H, BADGE_H = 84, 60
               DATE_Y, DATE_H = 148, 64
               BAND_TAG_Y, BAND_TAG_H = BAND_TOP + 14, 58
               BANDLINE_Y = BAND_TOP + 114
-              MAX_HEAD_LINES, MAX_SUB_LINES, MAX_BAND_LINES = 1, 1, 1
+              MAX_BAND_LINES = 1
           
           
           def fit_single(text, size, max_width, minimum=22):
@@ -801,30 +792,25 @@ jobs:
           TOPIC_FS, w_topic = fit_single(TOPIC, TOPIC_FS, TOPIC_MAX, 30)
           BADGE_FS, w_badge = fit_single(BADGE, BADGE_FS, W - 2 * MARGIN_X - 24, 28)
           DATE_FS, w_date = fit_single(DATE, DATE_FS, W - 2 * MARGIN_X - 52, 24)
-          KICK_FS, w_kicker = fit_single(KICKER, KICK_FS, (W - 2 * MARGIN_X) / 2.0 if VERTICAL else CARD_W - 72, 30)
-          
-          # Portrait: a slim headline bar under the topic box and the date line, so the photo stays open.
-          SLIM_TOP = 214
-          SLIM_PAD_TOP = 16
-          SLIM_PAD_BOT = 14
-          SLIM_PILL_H = 56
-          SLIM_PILL_GAP = 22
-          SLIM_PILL_PAD = 74
+          # Both aspect ratios: a slim headline bar under the topic box and the date line, so the photo
+          # keeps the frame. Landscape is wide enough for one headline line, portrait wraps to two.
+          KICK_FS, w_kicker = fit_single(KICKER, KICK_FS, (W - 2 * MARGIN_X) / 2.0, 30)
+          SLIM_TOP = 214 if VERTICAL else 226
+          SLIM_PAD_TOP = 16 if VERTICAL else 14
+          SLIM_PAD_BOT = 14 if VERTICAL else 8
+          SLIM_PILL_H = 56 if VERTICAL else 64
+          SLIM_PILL_GAP = 22 if VERTICAL else 26
+          SLIM_PILL_PAD = 74 if VERTICAL else 92
           SLIM_PILL_W = min(w_kicker + SLIM_PILL_PAD, (W - 2 * MARGIN_X) // 2)
           KICK_FS, w_kicker = fit_single(KICKER, KICK_FS, SLIM_PILL_W - SLIM_PILL_PAD, 30)
           SLIM_TEXT_W = W - 2 * MARGIN_X - SLIM_PILL_W - SLIM_PILL_GAP
-          
-          if VERTICAL:
-              HEADLINE_DRAW, HEAD_FS, w_head = fit_wrapped(HEADLINE, HEAD_FS, SLIM_TEXT_W, 2, 40)
-              SUBLINE_DRAW, SUB_FS, w_sub = fit_wrapped(SUBLINE, SUB_FS, W - 2 * MARGIN_X, 1, 30)
-          else:
-              HEADLINE_DRAW, HEAD_FS, w_head = fit_wrapped(HEADLINE, HEAD_FS, CARD_W - 112, MAX_HEAD_LINES, 38)
-              SUBLINE_DRAW, SUB_FS, w_sub = fit_wrapped(SUBLINE, SUB_FS, CARD_W - 112, MAX_SUB_LINES, 30)
+          HEADLINE_DRAW, HEAD_FS, w_head = fit_wrapped(HEADLINE, HEAD_FS, SLIM_TEXT_W,
+                                                       2 if VERTICAL else 1, 40 if VERTICAL else 46)
+          SUBLINE_DRAW, SUB_FS, w_sub = fit_wrapped(SUBLINE, SUB_FS, W - 2 * MARGIN_X, 1, 30)
           TAG_FS, w_tag = fit_single(TAGLINE, TAG_FS, W - 2 * MARGIN_X - 30, 26)
           BANDLINE_DRAW, BAND_FS, w_band = fit_wrapped(BANDLINE, BAND_FS, W - 2 * MARGIN_X - 32, MAX_BAND_LINES, 28)
           
           now0, now1 = 0.25, max(1.0, TOTAL - 0.15)
-          card1 = min(9.5, TOTAL * 0.55)
           center_x = W / 2.0
           
           # Top-left topic panel and red label.
@@ -844,42 +830,29 @@ jobs:
           box(date_x + 3, DATE_Y + 3, date_w - 6, DATE_H - 6, 5, NAVY2, now0, now1)
           label(date_x + date_w / 2.0, DATE_Y + DATE_H / 2.0, DATE, DATE_FS, WHITE, now0, now1)
           
-          # Headline: portrait gets a slim bar near the top, landscape keeps the centre card.
-          if VERTICAL:
-              head_lines = HEADLINE_DRAW.count(r"\N") + 1
-              head_line_h = int(round(HEAD_FS * 1.24))
-              head_block_h = head_lines * head_line_h
-              sub_line_h = int(round(SUB_FS * 1.30)) if SUBLINE else 0
-              row_h = max(SLIM_PILL_H, head_block_h)
-              slim_h = SLIM_PAD_TOP + row_h + ((10 + sub_line_h) if sub_line_h else 0) + SLIM_PAD_BOT
-              box(0, SLIM_TOP, W, 3, 0, GOLD, 0.4, now1)
-              box(0, SLIM_TOP + 3, W, slim_h - 3, 0, NAVY, 0.4, now1)
-              box(0, SLIM_TOP + slim_h - 2, W, 2, 0, GOLD, 0.4, now1)
-              pill_x = W - MARGIN_X - SLIM_PILL_W
-              pill_y = SLIM_TOP + SLIM_PAD_TOP + (min(head_line_h, head_block_h) - SLIM_PILL_H) / 2.0
-              box(pill_x, pill_y, SLIM_PILL_W, SLIM_PILL_H, SLIM_PILL_H / 2, RED, 0.35, now1)
-              label(pill_x + SLIM_PILL_W / 2.0, pill_y + SLIM_PILL_H / 2.0, KICKER, KICK_FS, WHITE, 0.35, now1)
-              head_top = SLIM_TOP + SLIM_PAD_TOP + (row_h - head_block_h) / 2.0
-              head_right = W - MARGIN_X - SLIM_PILL_W - SLIM_PILL_GAP
-              for li, line in enumerate(HEADLINE_DRAW.split(r"\N")):
-                  label_right(head_right, head_top + li * head_line_h, line, HEAD_FS, WHITE, 0.4, now1, 1, 0)
-              if SUBLINE:
-                  sub_top = SLIM_TOP + SLIM_PAD_TOP + row_h + 10
-                  label_right(W - MARGIN_X, sub_top, SUBLINE_DRAW, SUB_FS, GOLD, 0.45, now1, 1, 0)
-              log("headline bar: %d line(s) at %dpx, bar %dpx tall" % (head_lines, HEAD_FS, slim_h))
-          else:
-              box(CARD_X, CARD_Y, CARD_W, CARD_H, 8, GOLD, 0.6, card1)
-              box(CARD_X + 3, CARD_Y + 3, CARD_W - 6, CARD_H - 6, 6, NAVY, 0.6, card1)
-              kicker_h = 70
-              kicker_w = min(w_kicker + 270, CARD_W - 54)
-              kicker_y = CARD_Y - 44
-              box(center_x - kicker_w / 2.0, kicker_y, kicker_w, kicker_h, kicker_h / 2, RED, 0.5, card1)
-              label(center_x, kicker_y + kicker_h / 2.0, KICKER, KICK_FS, WHITE, 0.5, card1)
-              head_y, rule_y, sub_y = 600, 668, 720
-              label(center_x, head_y, HEADLINE_DRAW, HEAD_FS, WHITE, 0.6, card1)
-              rule_half = min(w_head * 0.5 + 20, CARD_W / 2.0 - 70)
-              rule(center_x - rule_half, center_x + rule_half, rule_y, 0.7, card1)
-              label(center_x, sub_y, SUBLINE_DRAW, SUB_FS, GOLD, 0.7, card1)
+          # Headline: a slim bar near the top in both aspect ratios; the photo keeps the frame.
+          head_lines = HEADLINE_DRAW.count(r"\N") + 1
+          head_line_h = int(round(HEAD_FS * (1.24 if VERTICAL else 1.16)))
+          head_block_h = head_lines * head_line_h
+          sub_line_h = int(round(SUB_FS * (1.30 if VERTICAL else 1.10))) if SUBLINE else 0
+          sub_gap = 10 if VERTICAL else 8
+          row_h = max(SLIM_PILL_H, head_block_h)
+          slim_h = SLIM_PAD_TOP + row_h + ((sub_gap + sub_line_h) if sub_line_h else 0) + SLIM_PAD_BOT
+          box(0, SLIM_TOP, W, 3, 0, GOLD, 0.4, now1)
+          box(0, SLIM_TOP + 3, W, slim_h - 3, 0, NAVY, 0.4, now1)
+          box(0, SLIM_TOP + slim_h - 2, W, 2, 0, GOLD, 0.4, now1)
+          pill_x = W - MARGIN_X - SLIM_PILL_W
+          pill_y = SLIM_TOP + SLIM_PAD_TOP + (min(head_line_h, head_block_h) - SLIM_PILL_H) / 2.0
+          box(pill_x, pill_y, SLIM_PILL_W, SLIM_PILL_H, SLIM_PILL_H / 2, RED, 0.35, now1)
+          label(pill_x + SLIM_PILL_W / 2.0, pill_y + SLIM_PILL_H / 2.0, KICKER, KICK_FS, WHITE, 0.35, now1)
+          head_top = SLIM_TOP + SLIM_PAD_TOP + (row_h - head_block_h) / 2.0
+          head_right = W - MARGIN_X - SLIM_PILL_W - SLIM_PILL_GAP
+          for li, line in enumerate(HEADLINE_DRAW.split(r"\N")):
+              label_right(head_right, head_top + li * head_line_h, line, HEAD_FS, WHITE, 0.4, now1, 1, 0)
+          if SUBLINE:
+              sub_top = SLIM_TOP + SLIM_PAD_TOP + row_h + sub_gap
+              label_right(W - MARGIN_X, sub_top, SUBLINE_DRAW, SUB_FS, GOLD, 0.45, now1, 1, 0)
+          log("headline bar: %d line(s) at %dpx, bar %dpx tall (top %dpx)" % (head_lines, HEAD_FS, slim_h, SLIM_TOP))
           
           # Lower band and ticker stay separated in both aspect ratios.
           box(0, BAND_TOP, W, 3, 0, GOLD, now0, now1)
