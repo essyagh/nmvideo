@@ -1,16 +1,16 @@
 {
   "title": "نشرة أخبار",
-  "orientation": "16:9 horizontal",
-  "resolution": "1920x1080",
-  "duration_seconds": 77.0,
-  "shots": 13,
-  "shot_seconds": 5.92,
-  "photos_real": 10,
+  "orientation": "9:16 vertical",
+  "resolution": "1080x1920",
+  "duration_seconds": 25.0,
+  "shots": 5,
+  "shot_seconds": 5.0,
+  "photos_real": 5,
   "photos_placeholder": 0,
-  "audio": true,
-  "audio_source": "input/job-4a62842f2bfd-voice.wav",
-  "audio_seconds": 76.7,
-  "audio_stream_in_video": true,
-  "size_mb": 13.04,
-  "rendered_utc": "2026-12-21 22:05 UTC"
+  "audio": false,
+  "audio_source": "none",
+  "audio_seconds": 0.0,
+  "audio_stream_in_video": false,
+  "size_mb": 2.26,
+  "rendered_utc": "2026-12-21 22:10 UTC"
 }

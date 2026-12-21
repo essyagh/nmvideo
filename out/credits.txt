@@ -1,17 +1,12 @@
 NM NEWS 24 - photo credits
-Rendered: 2026-12-21 22:02 UTC
+Rendered: 2026-12-21 22:09 UTC
 Title: نشرة أخبار
 
-01. 17792786782-7.png | supplied by user | supplied by user | https://2msoread-ww.amagi.tv/mediasfiles/videos/images/2026/05/20/17792786782-7.png
-02. meteo-maroc-Assahifa.jpeg | supplied by user | supplied by user | https://www.assahifa.com/wp-content/uploads/2026/02/meteo-maroc-Assahifa.jpeg
-03. tanger-3.jpg | supplied by user | supplied by user | https://www.assahifa.com/wp-content/uploads/2026/02/tanger-3.jpg
-04. 93455568-65319174.jpg?v=1767171356 | supplied by user | supplied by user | https://www.alalam.ma/photo/art/grande/93455568-65319174.jpg?v=1767171356
-05. unnamed.jpg | supplied by user | supplied by user | https://saharanow.net/wp-content/uploads/2026/02/unnamed.jpg
-06. 17792786782-7.png | supplied by user | supplied by user | https://2msoread-ww.amagi.tv/mediasfiles/videos/images/2026/05/20/17792786782-7.png
-07. meteo-maroc-Assahifa.jpeg | supplied by user | supplied by user | https://www.assahifa.com/wp-content/uploads/2026/02/meteo-maroc-Assahifa.jpeg
-08. tanger-3.jpg | supplied by user | supplied by user | https://www.assahifa.com/wp-content/uploads/2026/02/tanger-3.jpg
-09. 93455568-65319174.jpg?v=1767171356 | supplied by user | supplied by user | https://www.alalam.ma/photo/art/grande/93455568-65319174.jpg?v=1767171356
-10. unnamed.jpg | supplied by user | supplied by user | https://saharanow.net/wp-content/uploads/2026/02/unnamed.jpg
+01. 900 | supplied by user | supplied by user | https://picsum.photos/seed/nm1/1600/900
+02. 900 | supplied by user | supplied by user | https://picsum.photos/seed/nm2/1600/900
+03. 900 | supplied by user | supplied by user | https://picsum.photos/seed/nm3/1600/900
+04. 900 | supplied by user | supplied by user | https://picsum.photos/seed/nm4/1600/900
+05. 900 | supplied by user | supplied by user | https://picsum.photos/seed/nm5/1600/900
 
 Only reuse-licensed photos (Wikimedia Commons: CC0 / public domain / CC BY / CC BY-SA).
 Keep this file next to the video; the licence requires the credit.
