@@ -642,7 +642,7 @@ jobs:
           GOLD = "&H0027A2C9"
           WHITE = "&H00FFFFFF"
           RULE_THICK = 6 if VERTICAL else 5
-          LOGO_H = 68 if VERTICAL else 84
+          LOGO_H = 76 if VERTICAL else 92
           
           events = []
           
