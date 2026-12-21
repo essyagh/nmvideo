@@ -1085,7 +1085,7 @@ jobs:
           # Never hand back a silent video when a voice-over was supplied.
           out_streams = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,codec_name",
                                         "-of", "csv=p=0", out_mp4], capture_output=True, text=True).stdout
-          has_audio_stream = any(line.startswith("audio") for line in out_streams.split())
+          has_audio_stream = any(line.split(",")[-1].strip() == "audio" for line in out_streams.split())
           if AUDIO and not has_audio_stream:
               raise SystemExit("FAILED: %s was supplied but the video came out with no audio stream" % AUDIO)
           log("streams in the video: %s" % " | ".join(out_streams.split()))
@@ -1119,3 +1119,4 @@ jobs:
             out/nmnews.mp4
             out/credits.txt
           retention-days: 30
+
