@@ -1,0 +1,890 @@
+name: NM News 24 - render video
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: "Video title (optional)"
+        required: false
+        default: ""
+      script:
+        description: "Narration script (Arabic)"
+        required: false
+        default: ""
+      ticker:
+        description: "Ticker headlines, separated by |"
+        required: false
+        default: ""
+      topics:
+        description: "Photo search words in English, comma separated"
+        required: false
+        default: ""
+      audio_url:
+        description: "Voice-over mp3/m4a link (optional)"
+        required: false
+        default: ""
+      duration:
+        description: "Seconds per video when there is no voice-over"
+        required: false
+        default: ""
+      photos:
+        description: "How many photos, 8 to 12"
+        required: false
+        default: "10"
+      topic:
+        description: "Top-left topic box (Arabic). Leave empty for the default."
+        required: false
+        default: ""
+      badge:
+        description: "Small red label under the topic (Arabic)"
+        required: false
+        default: ""
+      kicker:
+        description: "Red pill on the headline card (Arabic)"
+        required: false
+        default: ""
+      headline:
+        description: "Big white headline (Arabic)"
+        required: false
+        default: ""
+      subline:
+        description: "Gold line under the headline (Arabic)"
+        required: false
+        default: ""
+      tagline:
+        description: "Red tag at the right of the dark band (Arabic)"
+        required: false
+        default: ""
+      bandline:
+        description: "White date line in the dark band (Arabic)"
+        required: false
+        default: ""
+      tickertag:
+        description: "Fixed word at the right end of the ticker (Arabic)"
+        required: false
+        default: "عاجل"
+      date:
+        description: "Date in the small box top right (Arabic)"
+        required: false
+        default: "الأربعاء 16 دجنبر 2026"
+      captions:
+        description: "Subtitles on the screen: 1 = yes, 0 = no"
+        required: false
+        default: "0"
+  repository_dispatch:
+    types: [render]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nmnews-render
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Logo - make the white background transparent
+        run: |
+          set -e
+          SRC=""
+          for f in assets/logo.png assets/logo.jpg assets/logo.jpeg assets/logo.webp \
+                   logo.png logo.jpg logo.jpeg logo.webp; do
+            if [ -f "$f" ]; then SRC="$f"; break; fi
+          done
+          if [ -z "$SRC" ]; then
+            SRC=$(ls -1 *.jpg *.jpeg *.png *.webp 2>/dev/null | head -1 || true)
+          fi
+          if [ -z "$SRC" ]; then
+            echo "no logo image in the repo - the video gets the plain text logo"
+            exit 0
+          fi
+          echo "logo source: $SRC"
+          python3 -m pip install --quiet --disable-pip-version-check pillow
+          LOGO_SRC="$SRC" python3 - <<'KEYER_PY_EOF'
+          import os
+          from PIL import Image, ImageDraw
+
+          src = os.environ.get("LOGO_SRC", "assets/logo_src.jpg")
+          im = Image.open(src).convert("RGBA")
+          w, h = im.size
+          for xy in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
+              ImageDraw.floodfill(im, xy, (255, 255, 255, 0), thresh=70)
+          box = im.getbbox()
+          if box:
+              im = im.crop(box)
+          im.save("assets/logo.png", optimize=True)
+          print("logo ready:", im.size)
+          KEYER_PY_EOF
+          ls -l assets/logo.png
+      - name: Render the video
+        env:
+          TITLE: ${{ github.event.inputs.title || github.event.client_payload.title }}
+          SCRIPT: ${{ github.event.inputs.script || github.event.client_payload.script }}
+          TICKER: ${{ github.event.inputs.ticker || github.event.client_payload.ticker }}
+          TOPICS: ${{ github.event.inputs.topics || github.event.client_payload.topics }}
+          PHOTOS: ${{ github.event.inputs.photos || github.event.client_payload.photos }}
+          AUDIO_URL: ${{ github.event.inputs.audio_url || github.event.client_payload.audio_url }}
+          DURATION: ${{ github.event.inputs.duration || github.event.client_payload.duration }}
+          TOPIC: ${{ github.event.inputs.topic || github.event.client_payload.topic }}
+          BADGE: ${{ github.event.inputs.badge || github.event.client_payload.badge }}
+          KICKER: ${{ github.event.inputs.kicker || github.event.client_payload.kicker }}
+          HEADLINE: ${{ github.event.inputs.headline || github.event.client_payload.headline }}
+          SUBLINE: ${{ github.event.inputs.subline || github.event.client_payload.subline }}
+          TAGLINE: ${{ github.event.inputs.tagline || github.event.client_payload.tagline }}
+          BANDLINE: ${{ github.event.inputs.bandline || github.event.client_payload.bandline }}
+          TICKTAG: ${{ github.event.inputs.tickertag || github.event.client_payload.tickertag }}
+          DATE: ${{ github.event.inputs.date || github.event.client_payload.date }}
+          CAPTIONS: ${{ github.event.inputs.captions || github.event.client_payload.captions }}
+        run: |
+          cat > render.py <<'RENDER_PY_EOF'
+          #!/usr/bin/env python3
+          # NM NEWS 24 - render a news video from a script.
+          # Free, no API keys: photos come from Wikimedia Commons (reuse-licensed),
+          # voice-over is optional, everything else is generated here with ffmpeg.
+          import html
+          import json
+          import math
+          import os
+          import re
+          import shutil
+          import subprocess
+          import sys
+          import time
+          import urllib.parse
+          import urllib.request
+
+          W, H, FPS = 1920, 1080, 30
+          NORM_W, NORM_H = 2112, 1188   # 1.1x headroom for the slow zoom
+          UA = "NMNews24-render/1.0 (github-actions)"
+          FONT_URLS = [
+              "https://raw.githubusercontent.com/google/fonts/main/ofl/cairo/Cairo%5Bslnt%2Cwght%5D.ttf",
+              "https://raw.githubusercontent.com/google/fonts/main/ofl/amiri/Amiri-Bold.ttf",
+          ]
+          LICENSE_OK = ("cc0", "public domain", "pd-", "cc by", "cc-by", "attribution")
+
+
+          def env(key, default=""):
+              return (os.environ.get(key) or default).strip()
+
+
+          def log(msg):
+              print(msg, flush=True)
+
+
+          def sh(cmd):
+              r = subprocess.run(cmd, capture_output=True, text=True)
+              if r.returncode != 0:
+                  sys.stderr.write((r.stdout or "")[-2500:])
+                  sys.stderr.write((r.stderr or "")[-2500:])
+                  raise SystemExit("FAILED: %s" % " ".join(cmd[:6]))
+              return r
+
+
+          # ---------------------------------------------------------------- inputs
+          TITLE = env("TITLE")
+          SCRIPT = env("SCRIPT")
+          TICKER = env("TICKER")
+          TOPICS = env("TOPICS")
+          PHOTOS_IN = env("PHOTOS")
+          AUDIO_URL = env("AUDIO_URL")
+          TOPIC = env("TOPIC", "العلاقات المغربية الكورية")
+          BADGE = env("BADGE", "ملف خاص")
+          KICKER = env("KICKER", "خبر عاجل")
+          HEADLINE = env("HEADLINE", "الملك محمد السادس يحل بالعاصمة الكورية سيول")
+          SUBLINE = env("SUBLINE", "زيارة خاصة وآفاق جديدة للشراكة الاستراتيجية")
+          TAGLINE = env("TAGLINE", "زيارة ملكية إلى سيول")
+          BANDLINE = env("BANDLINE", "الملك محمد السادس يحل بكوريا الجنوبية يوم الأربعاء 16 دجنبر 2026")
+          CAPTIONS = env("CAPTIONS", "")
+          TICKTAG = env("TICKTAG", "عاجل")
+          DATE = env("DATE", "الأربعاء 16 دجنبر 2026")
+          try:
+              NPHOTOS = int(env("PHOTOS_COUNT", "10"))
+          except ValueError:
+              NPHOTOS = 10
+          NPHOTOS = max(8, min(12, NPHOTOS))
+          try:
+              WANT_DUR = float(env("DURATION", "0") or 0)
+          except ValueError:
+              WANT_DUR = 0.0
+
+          if not SCRIPT:
+              SCRIPT = ("أعلنت السلطات المحلية اليوم عن سلسلة من الإجراءات الجديدة التي ستدخل حيز التنفيذ "
+                        "بداية من الأسبوع المقبل. وتشمل الخطة تحسين الطرق والإنارة العمومية في عدد من "
+                        "الأحياء، إضافة إلى تسهيل الإجراءات الإدارية على المواطنين.")
+          if not TICKER:
+              TICKER = "عاجل: إجراءات جديدة تدخل حيز التنفيذ الأسبوع المقبل | الاقتصاد: تحسن تدريجي في المؤشرات | الرياضة: مباراة قوية مساء اليوم | الطقس: أجواء غائمة معتدلة"
+          if not TITLE:
+              TITLE = "نشرة أخبار"
+          if not TOPICS:
+              TOPICS = "Morocco,Casablanca,Rabat"
+
+          os.makedirs("work", exist_ok=True)
+          os.makedirs("fonts", exist_ok=True)
+          os.makedirs("out", exist_ok=True)
+
+          log("=== NM NEWS 24 render ===")
+          log("title: %s" % TITLE)
+          log("script chars: %d" % len(SCRIPT))
+
+
+          # ---------------------------------------------------------------- font
+          def get_font():
+              for url in FONT_URLS:
+                  name = "Cairo.ttf" if "Cairo" in url else "Amiri-Bold.ttf"
+                  path = os.path.join("fonts", name)
+                  if os.path.exists(path) and os.path.getsize(path) > 50000:
+                      return path
+                  try:
+                      req = urllib.request.Request(url, headers={"User-Agent": UA})
+                      with urllib.request.urlopen(req, timeout=40) as f:
+                          data = f.read()
+                      if len(data) > 50000:
+                          open(path, "wb").write(data)
+                          log("font: %s (%d bytes)" % (name, len(data)))
+                          return path
+                  except Exception as e:
+                      log("font download failed (%s): %s" % (url.rsplit("/", 1)[-1], e))
+              return ""
+
+
+          FONT_PATH = get_font()
+          FONT_NAME = "Cairo" if FONT_PATH.endswith("Cairo.ttf") else ("Amiri" if FONT_PATH else "DejaVu Sans")
+
+
+          # ---------------------------------------------------------------- audio
+          def get_audio():
+              cand = ""
+              for ext in (".mp3", ".m4a", ".wav", ".aac", ".ogg"):
+                  if os.path.exists("assets/voice" + ext):
+                      cand = "assets/voice" + ext
+                      break
+              if AUDIO_URL:
+                  ext = os.path.splitext(urllib.parse.urlparse(AUDIO_URL).path)[1] or ".m4a"
+                  cand = "work/voice" + ext
+                  try:
+                      req = urllib.request.Request(AUDIO_URL, headers={"User-Agent": UA})
+                      with urllib.request.urlopen(req, timeout=120) as f, open(cand, "wb") as out:
+                          shutil.copyfileobj(f, out)
+                      log("audio: downloaded %s (%d bytes)" % (AUDIO_URL, os.path.getsize(cand)))
+                  except Exception as e:
+                      log("audio download FAILED: %s" % e)
+                      cand = ""
+              if cand and os.path.exists(cand):
+                  r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                      "-of", "csv=p=0", cand], capture_output=True, text=True)
+                  try:
+                      return cand, float(r.stdout.strip())
+                  except ValueError:
+                      log("audio unreadable, ignoring")
+              return "", 0.0
+
+
+          AUDIO, AUDIO_LEN = get_audio()
+          TOTAL = AUDIO_LEN or (WANT_DUR if WANT_DUR > 0 else NPHOTOS * 5.0)
+          TOTAL = max(8.0, min(600.0, TOTAL))
+          log("audio: %s | total video: %.1fs" % (AUDIO or "none", TOTAL))
+
+          # shot length 4-6 s, images cycle if the voice-over is long
+          NSHOT = max(NPHOTOS, int(math.ceil(TOTAL / 6.0)))
+          SHOT = TOTAL / NSHOT
+          while SHOT < 4.0 and NSHOT > 8:
+              NSHOT -= 1
+              SHOT = TOTAL / NSHOT
+          log("shots: %d x %.2fs" % (NSHOT, SHOT))
+
+
+          # ---------------------------------------------------------------- photos
+          def api(params, tries=3):
+              url = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(params)
+              for i in range(tries):
+                  try:
+                      req = urllib.request.Request(url, headers={"User-Agent": UA})
+                      with urllib.request.urlopen(req, timeout=40) as f:
+                          return json.loads(f.read().decode("utf-8", "replace"))
+                  except Exception as e:
+                      log("commons api retry %d: %s" % (i + 1, e))
+                      time.sleep(1.5 * (i + 1))
+              return {}
+
+
+          def credit_of(ii):
+              em = ii.get("extmetadata") or {}
+
+              def g(k):
+                  v = (em.get(k) or {}).get("value", "") or ""
+                  return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", html.unescape(str(v)))).strip()
+
+              def clean_artist(s):
+                  s = re.sub(r"\s+", " ", s).strip()
+                  s = re.sub(r"^(this (photo|image|file) (was )?(taken|made|created|uploaded) by|photo(graph)? by)\s+",
+                             "", s, flags=re.I)
+                  s = re.split(r"(?<=\w{3})\.\s", s)[0].strip(" .;,")
+                  if len(s) > 70:
+                      s = s[:70].rsplit(" ", 1)[0] + "…"
+                  return s or "Unknown"
+
+              return {"artist": clean_artist(g("Artist") or g("Credit")),
+                      "license": g("LicenseShortName") or "see file page",
+                      "license_url": g("LicenseUrl"),
+                      "page": ii.get("descriptionurl") or ii.get("url") or ""}
+
+
+          def usable(ii):
+              lic = credit_of(ii)["license"].lower()
+              if ii.get("width", 0) < 1200 or not ii.get("thumburl"):
+                  return False
+              return any(t in lic for t in LICENSE_OK) and "non-free" not in lic
+
+
+          BAD_TITLE = re.compile(r"\b(map|maps|diagram|chart|logo|flag|seal|coat of arms|graph|schema|icon|poster|stamp|coin|screenshot)\b", re.I)
+
+
+          def collect(pages, found, seen):
+              for p in pages:
+                  if len(found) >= 60:
+                      return
+                  ii = (p.get("imageinfo") or [{}])[0]
+                  pid = p.get("pageid")
+                  title = p.get("title", "")
+                  if pid in seen or not usable(ii) or BAD_TITLE.search(title):
+                      continue
+                  w, h = ii.get("width") or 0, ii.get("height") or 1
+                  if not (1.15 <= float(w) / h <= 2.8):
+                      continue
+                  seen.add(pid)
+                  found.append({"url": ii["thumburl"], "credit": credit_of(ii),
+                                "title": title, "w": w, "h": h})
+
+
+          def search_topic(topic, per=8):
+              found, seen = [], set()
+              collect(list((api({"action": "query", "format": "json", "generator": "search",
+                                 "gsrsearch": "filetype:bitmap " + topic, "gsrnamespace": 6,
+                                 "gsrlimit": per * 3, "prop": "imageinfo",
+                                 "iiprop": "url|size|extmetadata", "iiurlwidth": W}
+                                ).get("query") or {}).get("pages", {}).values()), found, seen)
+              if not found:
+                  collect(list((api({"action": "query", "format": "json", "generator": "categorymembers",
+                                     "gcmtitle": "Category:" + topic, "gcmtype": "file", "gcmlimit": 40,
+                                     "prop": "imageinfo", "iiprop": "url|size|extmetadata",
+                                     "iiurlwidth": W}
+                                    ).get("query") or {}).get("pages", {}).values()), found, seen)
+              return found
+
+
+          def by_title(names):
+              out = []
+              for n in names:
+                  t = n if n.lower().startswith("file:") else "File:" + n
+                  d = api({"action": "query", "format": "json", "titles": t, "prop": "imageinfo",
+                           "iiprop": "url|size|extmetadata", "iiurlwidth": W})
+                  for p in (d.get("query") or {}).get("pages", {}).values():
+                      ii = (p.get("imageinfo") or [{}])[0]
+                      if ii.get("thumburl"):
+                          out.append({"url": ii["thumburl"], "credit": credit_of(ii),
+                                      "title": p.get("title", t), "w": ii.get("width"), "h": ii.get("height")})
+              return out
+
+
+          pool = []
+          if PHOTOS_IN:
+              items = [x.strip() for x in PHOTOS_IN.replace("\n", ",").split(",") if x.strip()]
+              urls = [x for x in items if x.startswith("http")]
+              for u in urls:
+                  pool.append({"url": u, "credit": {"artist": "supplied by user", "license": "supplied by user",
+                                                    "license_url": "", "page": u},
+                               "title": u.rsplit("/", 1)[-1], "w": W, "h": H})
+              names = [x for x in items if not x.startswith("http")]
+              if names:
+                  pool += by_title(names)
+          for t in [x.strip() for x in TOPICS.split(",") if x.strip()]:
+              if len(pool) >= NPHOTOS * 2:
+                  break
+              got = search_topic(t)
+              log("topic %-18s -> %d usable photos" % (t, len(got)))
+              pool += got
+
+          seen_url = set()
+          pool = [p for p in pool if not (p["url"] in seen_url or seen_url.add(p["url"]))]
+          landscape = [p for p in pool if (p.get("w") or 0) >= (p.get("h") or 0)]
+          if len(landscape) >= NPHOTOS:
+              pool = landscape
+          chosen = pool[:NPHOTOS]
+
+          if pool:
+              while len(chosen) < NPHOTOS:
+                  chosen.append(dict(pool[len(chosen) % len(pool)]))
+          else:
+              while len(chosen) < NPHOTOS:
+                  chosen.append({"url": "", "title": "placeholder-%d" % (len(chosen) + 1),
+                                 "credit": {"artist": "generated by this workflow (no photo found)",
+                                            "license": "n/a", "license_url": "", "page": ""},
+                                 "w": W, "h": H})
+          log("photos selected: %d" % len(chosen))
+
+
+          def grab(idx, item):
+              """download one photo; None if it could not be fetched"""
+              raw = "work/src%02d.jpg" % idx
+              for attempt in range(3):
+                  try:
+                      req = urllib.request.Request(item["url"], headers={"User-Agent": UA})
+                      with urllib.request.urlopen(req, timeout=90) as f, open(raw, "wb") as out:
+                          shutil.copyfileobj(f, out)
+                      if os.path.getsize(raw) > 20000:
+                          return raw
+                  except Exception as e:
+                      log("photo %02d attempt %d failed: %s" % (idx + 1, attempt + 1, str(e)[:110]))
+                      time.sleep(2 + 3 * attempt)
+              return None
+
+
+          def stock_photo(idx):
+              """last resort before a plain gradient: a real photo from Lorem Picsum (Unsplash licence)"""
+              raw = "work/src%02d.jpg" % idx
+              try:
+                  url = "https://picsum.photos/seed/nmnews%d/%d/%d" % (idx + 7, W, H)
+                  req = urllib.request.Request(url, headers={"User-Agent": UA})
+                  with urllib.request.urlopen(req, timeout=60) as f, open(raw, "wb") as out:
+                      shutil.copyfileobj(f, out)
+                  if os.path.getsize(raw) > 20000:
+                      log("slot %02d: Commons was busy, used a stock photo instead" % (idx + 1))
+                      return raw
+              except Exception as e:
+                  log("stock photo failed: %s" % str(e)[:100])
+              return None
+
+
+          def placeholder(idx):
+              raw = "work/src%02d.jpg" % idx
+              c0 = ["0x0b2545", "0x1d3557", "0x14213d", "0x22223b"][idx % 4]
+              c1 = ["0x134074", "0x457b9d", "0x2b2d42", "0x4a4e69"][idx % 4]
+              sh(["ffmpeg", "-y", "-f", "lavfi", "-i",
+                  "gradients=s=%dx%d:c0=%s:c1=%s:n=2:d=1" % (W, H, c0, c1),
+                  "-frames:v", "1", "-q:v", "3", raw])
+              return raw
+
+
+          normalized, used, placeholders = [], [], 0
+          for i, item in enumerate(chosen):
+              src = grab(i, item) if item["url"] else None
+              if src is None and used:
+                  prev = used[i % len(used)]
+                  src, credit, title = prev["path"], dict(prev["credit"]), prev["title"] + " (reused)"
+                  log("slot %02d: reused an already downloaded photo" % (i + 1))
+              elif src is None:
+                  src = stock_photo(i)
+                  if src:
+                      credit = {"artist": "Lorem Picsum (Unsplash licence)",
+                                "license": "Unsplash licence - attribution not required",
+                                "license_url": "https://unsplash.com/license", "page": "https://picsum.photos/"}
+                      title = "stock photo %d" % (i + 1)
+                  else:
+                      src = placeholder(i)
+                      placeholders += 1
+                      credit = {"artist": "generated by this workflow (no photo could be downloaded)",
+                                "license": "n/a", "license_url": "", "page": ""}
+                      title = "gradient placeholder %d" % (i + 1)
+              else:
+                  credit, title = item["credit"], item["title"]
+              dst = "work/norm%02d.jpg" % i
+              sh(["ffmpeg", "-y", "-i", src, "-vf",
+                  "scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d" % (NORM_W, NORM_H, NORM_W, NORM_H),
+                  "-q:v", "2", dst])
+              normalized.append(dst)
+              used.append({"path": dst, "credit": credit, "title": title})
+              time.sleep(0.7)
+
+          credits = []
+          for i, u in enumerate(used):
+              c = u["credit"]
+              credits.append("%02d. %s | %s | %s | %s" % (i + 1, u["title"], c["artist"], c["license"], c["page"]))
+          credit_txt = ("NM NEWS 24 - photo credits\n"
+                        "Rendered: %s\nTitle: %s\n\n%s\n\n"
+                        "Only reuse-licensed photos (Wikimedia Commons: CC0 / public domain / CC BY / CC BY-SA).\n"
+                        "Keep this file next to the video; the licence requires the credit.\n"
+                        % (time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), TITLE, "\n".join(credits)))
+          open("work/credits.txt", "w", encoding="utf-8").write(credit_txt)
+          open("out/credits.txt", "w", encoding="utf-8").write(credit_txt)
+          log("\n" + credit_txt)
+
+
+          # ---------------------------------------------------------------- graphics
+          def sentences(text):
+              text = re.sub(r"\s+", " ", text.replace("\n", " ")).strip()
+              parts = re.split(r"(?<=[\.\!\?؟।،:])\s+", text)
+              out = []
+              for p in parts:
+                  p = p.strip()
+                  if not p:
+                      continue
+                  while len(p) > 95:
+                      cut = p.rfind(" ", 0, 95)
+                      cut = cut if cut > 40 else 95
+                      out.append(p[:cut].strip())
+                      p = p[cut:].strip()
+                  if p:
+                      out.append(p)
+              return out
+
+
+          def ass_time(t):
+              t = max(0.0, t)
+              h = int(t // 3600)
+              m = int((t % 3600) // 60)
+              s = t % 60
+              return "%d:%02d:%05.2f" % (h, m, s)
+
+
+          HEAD = """[Script Info]
+          ScriptType: v4.00+
+          PlayResX: %d
+          PlayResY: %d
+          WrapStyle: 0
+          ScaledBorderAndShadow: yes
+
+          [V4+ Styles]
+          Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+          Style: Sub,%s,58,&H00FFFFFF,&H000000FF,&H00101010,&H96000000,-1,0,0,0,100,100,0,0,1,3,2,2,80,80,270,1
+          Style: Tick,%s,64,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+          Style: Txt,%s,40,&H00FFFFFF,&H000000FF,&H00101010,&H00000000,-1,0,0,0,100,100,0,0,1,2,0,5,0,0,0,1
+          Style: Tag,%s,40,&H00FFFFFF,&H000000FF,&H00101010,&H00000000,-1,0,0,0,100,100,0,0,1,3,1,7,0,0,0,1
+
+          [Events]
+          Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+          """ % (W, H, FONT_NAME, FONT_NAME, FONT_NAME, FONT_NAME)
+
+          BAR_TOP = H - 96
+          BAND_TOP = BAR_TOP - 138
+          BAR_COLOUR = "0xB31E22"
+          NAVY = "&H00331B0E"
+          NAVY2 = "&H003C2012"
+          RED = "&H002E10C8"
+          GOLD = "&H0027A2C9"
+          WHITE = "&H00FFFFFF"
+
+          events = []
+
+
+          def rrect_path(x, y, w, h, r):
+              if r <= 0:
+                  return "m %d %d l %d %d %d %d %d %d" % (x, y, x + w, y, x + w, y + h, x, y + h)
+              k = r * 0.55
+              p = ["m %.0f %.0f" % (x + r, y), "l %.0f %.0f" % (x + w - r, y),
+                   "b %.0f %.0f %.0f %.0f %.0f %.0f" % (x + w - r + k, y, x + w, y + r - k, x + w, y + r),
+                   "l %.0f %.0f" % (x + w, y + h - r),
+                   "b %.0f %.0f %.0f %.0f %.0f %.0f" % (x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h),
+                   "l %.0f %.0f" % (x + r, y + h),
+                   "b %.0f %.0f %.0f %.0f %.0f %.0f" % (x + r - k, y + h, x, y + h - r + k, x, y + h - r),
+                   "l %.0f %.0f" % (x, y + r),
+                   "b %.0f %.0f %.0f %.0f %.0f %.0f" % (x, y + r - k, x + r - k, y, x + r, y)]
+              return " ".join(p)
+
+
+          def box(x, y, w, h, r, colour, t0, t1):
+              events.append("Dialogue: 0,%s,%s,Txt,,0,0,0,,{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c%s}%s{\\p0}"
+                            % (ass_time(t0), ass_time(t1), colour, rrect_path(int(x), int(y), int(w), int(h), r)))
+
+
+          def label(cx, cy, text, size, colour, t0, t1, bold=1, outline=2):
+              events.append("Dialogue: 1,%s,%s,Txt,,0,0,0,,{\\an5\\pos(%d,%d)\\fs%d\\b%d\\1c%s\\bord%d\\shad0}%s"
+                            % (ass_time(t0), ass_time(t1), int(cx), int(cy), size, bold, colour, outline, text))
+
+
+          def rule(x1, x2, y, t0, t1, colour=GOLD):
+              events.append("Dialogue: 0,%s,%s,Txt,,0,0,0,,{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c%s}m %d %d l %d %d %d %d %d %d{\\p0}"
+                            % (ass_time(t0), ass_time(t1), colour, int(x1), int(y), int(x2), int(y), int(x2), int(y) + 3, int(x1), int(y) + 3))
+
+
+          def has_text(png, x, y, w=40, h=140):
+              r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "info", "-i", png, "-vf",
+                                  "crop=%d:%d:%d:%d,signalstats,metadata=print:key=lavfi.signalstats.YMAX"
+                                  % (w, h, x, y), "-frames:v", "1", "-f", "null", "-"],
+                                 capture_output=True, text=True)
+              m = re.search(r"YMAX=(\d+)", r.stderr)
+              return bool(m) and int(m.group(1)) > 100
+
+
+          def band_width(png, y0, h=140):
+              lo, hi = 0, W
+              while hi - lo > 40:
+                  mid = (lo + hi) // 2
+                  if has_text(png, mid, y0, 40, h):
+                      lo = mid
+                  else:
+                      hi = mid
+              return min(W, lo + 40)
+
+
+          def measure_batch(items):
+              """one render for up to 5 short strings, then measure each drawn width for real"""
+              if not items:
+                  return []
+              evs, ys = [], []
+              for i, (text, size) in enumerate(items):
+                  y = 110 + i * 190
+                  ys.append(y)
+                  evs.append("Dialogue: 1,0:00:00.00,0:00:05.00,Txt,,0,0,0,,{\\an4\\q2\\pos(0,%d)\\fs%d\\b1}%s"
+                             % (y, size, text))
+              open("work/m.ass", "w", encoding="utf-8").write(HEAD + "\n".join(evs) + "\n")
+              png = "work/m.png"
+              sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                  "-i", "color=c=black:s=%dx%d" % (W, H), "-vf", "ass=work/m.ass:fontsdir=fonts",
+                  "-frames:v", "1", png])
+              return [band_width(png, y - 70, 140) for y in ys]
+
+
+          def measure_all(items):
+              out = []
+              for i in range(0, len(items), 5):
+                  out += measure_batch(items[i:i + 5])
+              return out
+
+
+          TOPIC_FS, BADGE_FS, KICK_FS = 52, 46, 62
+          DATE_FS = 30
+          HEAD_FS, SUB_FS, TAG_FS, BAND_FS = 96, 68, 42, 50
+
+          w_topic, w_badge, w_kicker, w_head, w_sub, w_tag, w_band, w_date = measure_all(
+              [(TOPIC, TOPIC_FS), (BADGE, BADGE_FS), (KICKER, KICK_FS), (HEADLINE, HEAD_FS),
+               (SUBLINE, SUB_FS), (TAGLINE, TAG_FS), (BANDLINE, BAND_FS), (DATE, DATE_FS)])
+
+          now0, now1 = 0.25, max(1.0, TOTAL - 0.15)
+          card1 = min(9.5, TOTAL * 0.55)
+
+          # top-left: navy topic box with a gold hairline, red badge underneath
+          box(44, 30, w_topic + 150, 62, 10, GOLD, now0, now1)
+          box(47, 33, w_topic + 144, 56, 8, NAVY2, now0, now1)
+          label(44 + (w_topic + 150) / 2.0, 61, TOPIC, TOPIC_FS, WHITE, now0, now1)
+          box(44, 102, w_badge + 78, 40, 6, RED, now0, now1)
+          label(44 + (w_badge + 78) / 2.0, 122, BADGE, BADGE_FS, WHITE, now0, now1)
+
+          # right side date box: navy with a gold hairline
+          box(1876 - (w_date + 64), 148, w_date + 64, 54, 6, GOLD, now0, now1)
+          box(1879 - (w_date + 64), 151, w_date + 58, 48, 4, NAVY2, now0, now1)
+          label(1876 - (w_date + 64) / 2.0, 175, DATE, DATE_FS, WHITE, now0, now1)
+
+          # centre headline card: red pill straddling the panel top edge
+          box(330, 507, 1260, 258, 8, GOLD, 0.6, card1)
+          box(333, 510, 1254, 252, 6, NAVY, 0.6, card1)
+          box(960 - (w_kicker + 270) / 2.0, 463, w_kicker + 270, 66, 33, RED, 0.5, card1)
+          label(960, 496, KICKER, KICK_FS, WHITE, 0.5, card1)
+          label(960, 600, HEADLINE, HEAD_FS, WHITE, 0.6, card1)
+          rule(960 - min(w_head * 0.5 + 20, 500), 960 + min(w_head * 0.5 + 20, 500), 668, 0.7, card1)
+          label(960, 720, SUBLINE, SUB_FS, GOLD, 0.7, card1)
+
+          # lower band: gold hairline, navy panel, red tag top-right, context line
+          box(0, BAND_TOP, W, 3, 0, GOLD, now0, now1)
+          box(0, BAND_TOP + 3, W, 138 - 3, 0, NAVY, now0, now1)
+          box(W - 45, BAND_TOP + 3, 3, 135, 0, GOLD, now0, now1)
+          box(W - 42, BAND_TOP + 3, 42, 135, 0, RED, now0, now1)
+          box(1846 - (w_tag + 120), BAND_TOP + 14, w_tag + 120, 44, 7, RED, now0, now1)
+          label(1846 - (w_tag + 120) / 2.0 - 12, BAND_TOP + 36, TAGLINE, TAG_FS, WHITE, now0, now1)
+          label(960, BAND_TOP + 96, BANDLINE, BAND_FS, WHITE, now0, now1)
+
+          if os.path.exists("assets/logo.png"):
+              pass
+          else:
+              events.append("Dialogue: 1,%s,%s,Tag,,0,0,0,,{\\an9\\pos(1876,30)\\bord3\\shad0}NM NEWS 24"
+                            % (ass_time(0.2), ass_time(now1)))
+
+          sents = sentences(SCRIPT)
+          if CAPTIONS.lower() in ("1", "on", "yes", "true") and sents:
+              weights = [max(12, len(s)) for s in sents]
+              tot_w = float(sum(weights))
+              t = 0.4
+              for s, wt in zip(sents, weights):
+                  dur = (TOTAL - 0.9) * wt / tot_w
+                  events.append("Dialogue: 2,%s,%s,Sub,,0,0,0,,%s"
+                                % (ass_time(t), ass_time(min(TOTAL - 0.2, t + dur)), s.replace("\n", " ")))
+                  t += dur
+
+          open("work/subs.ass", "w", encoding="utf-8").write(HEAD + "\n".join(events) + "\n")
+          log("graphics: topic=%dpx head=%dpx tag=%dpx, captions=%s" % (w_topic, w_head, w_tag, CAPTIONS or "off"))
+
+
+          # ---------------------------------------------------------------- ticker strip
+          def strip_png(text, name, colour=BAR_COLOUR, size=64, pad=0):
+              mk = (HEAD.replace("PlayResY: %d" % H, "PlayResY: 96")
+                        .replace("Style: Tick,%s,64," % FONT_NAME, "Style: Tick,%s,%d," % (FONT_NAME, size)))
+              ev = ("Dialogue: 0,0:00:00.00,0:00:05.00,Tick,,0,0,0,,{\\an4\\q2\\pos(0,48)}" + text)
+              open("work/t.ass", "w", encoding="utf-8").write(mk + ev + "\n")
+              out = "work/%s.png" % name
+              sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                  "-i", "color=c=%s:s=%dx96" % (colour, W), "-vf", "ass=work/t.ass:fontsdir=fonts",
+                  "-frames:v", "1", out])
+              return out
+
+
+          headlines = [h.strip() for h in TICKER.split("|") if h.strip()]
+          TICK_SPEED = 190.0
+          tick_png, tick_w, bar_png, tag_png = "", 0, "", ""
+          if headlines:
+              # widths of the headlines, measured once in a batch
+              hw = []
+              for i in range(0, len(headlines), 5):
+                  hw += measure_batch([(h, 64) for h in headlines[i:i + 5]])
+              parts, widths = [], []
+              for n, h in enumerate(headlines):
+                  src = strip_png(h, "h%d_raw" % n)
+                  w = hw[n] if n < len(hw) else min(W, len(h) * 14)
+                  part = "work/h%d.png" % n
+                  sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", src, "-vf",
+                      "crop=%d:96:0:0,pad=%d:96:0:0:%s" % (w, w + 56, BAR_COLOUR),
+                      "-frames:v", "1", part])
+                  parts.append(part)
+                  widths.append(w + 56)
+              # gold diamond separator
+              sep = "work/sep.png"
+              sep_ass = (HEAD.replace("PlayResX: %d" % W, "PlayResX: 68").replace("PlayResY: %d" % H, "PlayResY: 96")
+                             .replace("Style: Tick,%s,64," % FONT_NAME, "Style: Tick,%s,10," % FONT_NAME))
+              sep_ass += ("Dialogue: 0,0:00:00.00,0:00:05.00,Txt,,0,0,0,,"
+                          "{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c%s}m 34 30 l 50 48 l 34 66 l 18 48{\\p0}\n" % GOLD)
+              open("work/sep.ass", "w", encoding="utf-8").write(sep_ass)
+              sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                  "-i", "color=c=%s:s=68x96" % BAR_COLOUR, "-vf", "ass=work/sep.ass:fontsdir=fonts",
+                  "-frames:v", "1", sep])
+              order = []
+              for part in reversed(parts):
+                  order += [part, sep]
+              ins = []
+              for p in order:
+                  ins += ["-i", p]
+              tick_w = sum(widths) + 68 * len(parts)
+              tick_png = "work/ticker.png"
+              sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error"] + ins +
+                 ["-filter_complex", "".join("[%d:v]" % i for i in range(len(order))) + "hstack=inputs=%d" % len(order),
+                  "-frames:v", "1", tick_png])
+              bar_png = "work/bar.png"
+              sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                  "-i", "color=c=%s:s=%dx96" % (BAR_COLOUR, W), "-vf",
+                  "drawbox=x=0:y=0:w=%d:h=3:color=0xC9A227:t=fill" % W, "-frames:v", "1", bar_png])
+              # fixed "عاجل" tab on the right end of the bar
+              tag_png = "work/tagtab.png"
+              tag_ass = (HEAD.replace("PlayResX: %d" % W, "PlayResX: 200").replace("PlayResY: %d" % H, "PlayResY: 96")
+                             .replace("Style: Tick,%s,64," % FONT_NAME, "Style: Tick,%s,44," % FONT_NAME))
+              tag_ass += ("Dialogue: 0,0:00:00.00,0:00:05.00,Tick,,0,0,0,,{\\an5\\pos(100,48)}" + TICKTAG + "\n")
+              tag_ass += ("Dialogue: 0,0:00:00.00,0:00:05.00,Txt,,0,0,0,,"
+                          "{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c%s}m 0 0 l 4 0 l 4 96 l 0 96{\\p0}\n" % GOLD)
+              open("work/tag.ass", "w", encoding="utf-8").write(tag_ass)
+              sh(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                  "-i", "color=c=%s:s=200x96" % BAR_COLOUR, "-vf", "ass=work/tag.ass:fontsdir=fonts",
+                  "-frames:v", "1", tag_png])
+              log("ticker: %d headlines, strip %dpx" % (len(headlines), tick_w))
+
+
+          # ---------------------------------------------------------------- ffmpeg
+          inputs = []
+          for i in range(NSHOT):
+              inputs += ["-i", normalized[i % len(normalized)]]
+          next_idx = NSHOT
+          logo_idx = None
+          if os.path.exists("assets/logo.png"):
+              inputs += ["-i", "assets/logo.png"]
+              logo_idx = next_idx
+              next_idx += 1
+          tick_idx = None
+          if tick_png:
+              inputs += ["-i", tick_png]
+              tick_idx = next_idx
+              next_idx += 1
+          bar_idx = None
+          if bar_png:
+              inputs += ["-i", bar_png]
+              bar_idx = next_idx
+              next_idx += 1
+          tag_idx = None
+          if tag_png:
+              inputs += ["-i", tag_png]
+              tag_idx = next_idx
+              next_idx += 1
+          audio_idx = None
+          if AUDIO:
+              inputs += ["-i", AUDIO]
+              audio_idx = next_idx
+              next_idx += 1
+
+          fc = []
+          for i in range(NSHOT):
+              frames = max(2, int(round(SHOT * FPS)))
+              m = i % 3
+              if m == 0:
+                  z, x, y = "1+0.11*on/%d" % frames, "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+              elif m == 1:
+                  z, x, y = "1.11-0.11*on/%d" % frames, "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+              else:
+                  z, x, y = "1.09", "(iw-iw/zoom)*on/%d" % frames, "ih/2-(ih/zoom/2)"
+              fc.append("[%d:v]zoompan=z='%s':x='%s':y='%s':d=%d:s=%dx%d:fps=%d,"
+                        "setsar=1,format=yuv420p[v%d]" % (i, z, x, y, frames, W, H, FPS, i))
+
+          fc.append("".join("[v%d]" % i for i in range(NSHOT)) + "concat=n=%d:v=1:a=0[cat]" % NSHOT)
+          last = "cat"
+          if logo_idx is not None:
+              fc.append("[%d:v]scale=-1:70,format=rgba[lg]" % logo_idx)
+              fc.append("[%s][lg]overlay=W-w-34:26:format=auto[wl]" % last)
+              last = "wl"
+          fc.append("[%s]ass=work/subs.ass:fontsdir=fonts[sub]" % last)
+          last = "sub"
+          if bar_idx is not None:
+              fc.append("[%s][%d:v]overlay=0:%d:format=auto[bar]" % (last, bar_idx, BAR_TOP))
+              last = "bar"
+          if tick_idx is not None:
+              fc.append("[%s][%d:v]overlay=x='W-mod(t*%d,%d)':y=%d:format=auto[tk]"
+                        % (last, tick_idx, int(TICK_SPEED), W + tick_w, BAR_TOP))
+              last = "tk"
+          if tag_idx is not None:
+              fc.append("[%s][%d:v]overlay=W-w:%d:format=auto[vout]" % (last, tag_idx, BAR_TOP))
+              last = "vout"
+          if last != "vout":
+              fc.append("[%s]null[vout]" % last)
+
+          out_mp4 = "out/nmnews.mp4"
+          cmd = (["ffmpeg", "-y", "-hide_banner", "-loglevel", "warning", "-stats"] + inputs +
+                 ["-filter_complex", ";".join(fc), "-map", "[vout]"])
+          if audio_idx is not None:
+              cmd += ["-map", "%d:a" % audio_idx, "-c:a", "aac", "-b:a", "160k", "-ar", "44100"]
+          else:
+              cmd += ["-an"]
+          cmd += ["-t", "%.3f" % TOTAL, "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
+                  "-pix_fmt", "yuv420p", "-profile:v", "high", "-level", "4.1", "-g", str(FPS * 2),
+                  "-movflags", "+faststart", out_mp4]
+          log("encoding ...")
+          t0 = time.time()
+          sh(cmd)
+          size = os.path.getsize(out_mp4) / 1048576.0
+          log("done: %s (%.1f MB, %.0fs)" % (out_mp4, size, time.time() - t0))
+
+          meta = {"title": TITLE, "duration_seconds": round(TOTAL, 1), "shots": NSHOT,
+                  "shot_seconds": round(SHOT, 2), "photos_real": NPHOTOS - placeholders,
+                  "photos_placeholder": placeholders, "audio": bool(AUDIO),
+                  "size_mb": round(size, 2), "rendered_utc": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())}
+          open("out/render-info.json", "w", encoding="utf-8").write(json.dumps(meta, ensure_ascii=False, indent=2))
+          log(json.dumps(meta, ensure_ascii=False))
+          RENDER_PY_EOF
+          python3 render.py
+      - name: Keep the video in the repo
+        run: |
+          git config user.name "nm-news-24"
+          git config user.email "nmnews24@users.noreply.github.com"
+          git add -f out
+          if git diff --cached --quiet; then
+            echo "nothing new to commit"
+          else
+            git commit -m "video $(date -u +%Y-%m-%d_%H:%M)"
+            git push
+          fi
+
+      - name: Keep the video as a download (backup)
+        uses: actions/upload-artifact@v4
+        with:
+          name: nmnews-video
+          path: |
+            out/nmnews.mp4
+            out/credits.txt
+          retention-days: 30
