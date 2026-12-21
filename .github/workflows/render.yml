@@ -31,6 +31,10 @@ on:
         description: "Voice-over mp3/m4a link (optional)"
         required: false
         default: ""
+      audio_file:
+        description: "Voice-over file already in the repo, e.g. assets/voice.mp3 (optional). Leave empty for a silent video."
+        required: false
+        default: ""
       duration:
         description: "Seconds per video when there is no voice-over"
         required: false
@@ -102,22 +106,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg
 
-      - name: Logo - make the white background transparent
+      - name: Logo - prepare a transparent PNG only when a new logo was uploaded
         run: |
           set -e
           SRC=""
-          for f in assets/logo.png assets/logo.jpg assets/logo.jpeg assets/logo.webp \
-                   logo.png logo.jpg logo.jpeg logo.webp; do
+          for f in assets/logo_src.png assets/logo_src.jpg assets/logo_src.jpeg assets/logo_src.webp \
+                   assets/logo_new.png assets/logo_new.jpg logo.jpg logo.jpeg logo.webp; do
             if [ -f "$f" ]; then SRC="$f"; break; fi
           done
           if [ -z "$SRC" ]; then
-            SRC=$(ls -1 *.jpg *.jpeg *.png *.webp 2>/dev/null | head -1 || true)
-          fi
-          if [ -z "$SRC" ]; then
-            echo "no logo image in the repo - the video gets the plain text logo"
+            if [ -f assets/logo.png ]; then
+              echo "logo already in the repo: assets/logo.png (left as it is)"
+            else
+              echo "no logo image in the repo - the video gets the plain text logo"
+            fi
             exit 0
           fi
-          echo "logo source: $SRC"
+          echo "keying a new logo from $SRC"
           python3 -m pip install --quiet --disable-pip-version-check pillow
           LOGO_SRC="$SRC" python3 - <<'KEYER_PY_EOF'
           import os
@@ -143,6 +148,7 @@ jobs:
           TOPICS: ${{ github.event.inputs.topics || github.event.client_payload.topics }}
           PHOTOS: ${{ github.event.inputs.photos || github.event.client_payload.photos }}
           AUDIO_URL: ${{ github.event.inputs.audio_url || github.event.client_payload.audio_url }}
+          AUDIO_FILE: ${{ github.event.inputs.audio_file || github.event.client_payload.audio_file }}
           DURATION: ${{ github.event.inputs.duration || github.event.client_payload.duration }}
           TOPIC: ${{ github.event.inputs.topic || github.event.client_payload.topic }}
           BADGE: ${{ github.event.inputs.badge || github.event.client_payload.badge }}
@@ -216,6 +222,7 @@ jobs:
           TOPICS = env("TOPICS")
           PHOTOS_IN = env("PHOTOS")
           AUDIO_URL = env("AUDIO_URL")
+          AUDIO_FILE = env("AUDIO_FILE")
           TOPIC = env("TOPIC", "العلاقات المغربية الكورية")
           BADGE = env("BADGE", "ملف خاص")
           KICKER = env("KICKER", "خبر عاجل")
@@ -282,37 +289,76 @@ jobs:
           
           
           # ---------------------------------------------------------------- audio
+          AUDIO_EXTS = (".mp3", ".m4a", ".wav", ".aac", ".ogg", ".opus", ".flac")
+          
+          
+          def audio_seconds(path):
+              r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                  "-of", "csv=p=0", path], capture_output=True, text=True)
+              try:
+                  return float(r.stdout.strip())
+              except ValueError:
+                  return 0.0
+          
+          
+          def find_voice_file():
+              """A voice-over that is already in the repo: the one audio_file names, or voice.<ext>."""
+              if AUDIO_FILE:
+                  cand = os.path.normpath(AUDIO_FILE.strip())
+                  if os.path.exists(cand) and os.path.getsize(cand) > 2000:
+                      return cand
+                  raise SystemExit("FAILED: audio_file is set to %r but there is no such file in the repo. "
+                                   "Upload the voice-over (for example assets/voice.mp3) or leave audio_file empty."
+                                   % AUDIO_FILE)
+              for folder in ("assets", ".", "input", "audio"):
+                  for stem in ("voice", "voix", "vo"):
+                      for ext in AUDIO_EXTS:
+                          cand = os.path.normpath(os.path.join(folder, stem + ext))
+                          if os.path.exists(cand) and os.path.getsize(cand) > 2000:
+                              return cand
+              return ""
+          
+          
           def get_audio():
-              cand = ""
-              for ext in (".mp3", ".m4a", ".wav", ".aac", ".ogg"):
-                  if os.path.exists("assets/voice" + ext):
-                      cand = "assets/voice" + ext
-                      break
+              """Voice-over from a file in the repo or from a link. Returns (path, seconds).
+          
+              If a voice-over was asked for and cannot be used the run fails loudly, so a silent
+              video is never produced by accident.
+              """
+              cand = find_voice_file()
+              if cand:
+                  secs = audio_seconds(cand)
+                  if secs <= 0:
+                      raise SystemExit("FAILED: %s is not a readable audio file" % cand)
+                  log("audio: %s (%.1fs) from the repo" % (cand, secs))
+                  return cand, secs
               if AUDIO_URL:
-                  ext = os.path.splitext(urllib.parse.urlparse(AUDIO_URL).path)[1] or ".m4a"
+                  ext = os.path.splitext(urllib.parse.urlparse(AUDIO_URL).path)[1].lower()
+                  if ext not in AUDIO_EXTS:
+                      ext = ".m4a"
                   cand = "work/voice" + ext
                   try:
                       req = urllib.request.Request(AUDIO_URL, headers={"User-Agent": UA})
-                      with urllib.request.urlopen(req, timeout=120) as f, open(cand, "wb") as out:
+                      with urllib.request.urlopen(req, timeout=180) as f, open(cand, "wb") as out:
                           shutil.copyfileobj(f, out)
-                      log("audio: downloaded %s (%d bytes)" % (AUDIO_URL, os.path.getsize(cand)))
                   except Exception as e:
-                      log("audio download FAILED: %s" % e)
-                      cand = ""
-              if cand and os.path.exists(cand):
-                  r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                                      "-of", "csv=p=0", cand], capture_output=True, text=True)
-                  try:
-                      return cand, float(r.stdout.strip())
-                  except ValueError:
-                      log("audio unreadable, ignoring")
+                      raise SystemExit("FAILED: could not download the voice-over from audio_url (%s). "
+                                       "Use a direct download link, or put the file in the repo and use audio_file."
+                                       % str(e)[:160])
+                  secs = audio_seconds(cand)
+                  if secs <= 0 or os.path.getsize(cand) < 2000:
+                      raise SystemExit("FAILED: the audio_url link did not return a usable mp3/m4a (%.1fs)." % secs)
+                  log("audio: downloaded from audio_url (%.1fs, %d bytes)" % (secs, os.path.getsize(cand)))
+                  return cand, secs
               return "", 0.0
           
           
           AUDIO, AUDIO_LEN = get_audio()
           TOTAL = AUDIO_LEN or (WANT_DUR if WANT_DUR > 0 else NPHOTOS * 5.0)
+          if AUDIO:
+              TOTAL += 0.25            # a hair of tail so the voice-over is never cut
           TOTAL = max(8.0, min(600.0, TOTAL))
-          log("audio: %s | total video: %.1fs" % (AUDIO or "none", TOTAL))
+          log("audio: %s | total video: %.1fs" % (AUDIO or "none (silent video)", TOTAL))
           
           # shot length 4-6 s, images cycle if the voice-over is long
           NSHOT = max(NPHOTOS, int(math.ceil(TOTAL / 6.0)))
@@ -596,7 +642,7 @@ jobs:
           GOLD = "&H0027A2C9"
           WHITE = "&H00FFFFFF"
           RULE_THICK = 6 if VERTICAL else 5
-          LOGO_H = 62 if VERTICAL else 80
+          LOGO_H = 68 if VERTICAL else 84
           
           events = []
           
@@ -623,6 +669,12 @@ jobs:
           def label(cx, cy, text, size, colour, t0, t1, bold=1, outline=2):
               events.append("Dialogue: 1,%s,%s,Txt,,0,0,0,,{\\an5\\pos(%d,%d)\\fs%d\\b%d\\1c%s\\bord%d\\shad0}%s"
                             % (ass_time(t0), ass_time(t1), int(cx), int(cy), size, bold, colour, outline, text))
+          
+          
+          def label_right(x_right, y, text, size, colour, t0, t1, bold=1, outline=0):
+              """Right-aligned block (Arabic reads from the right); multi-line text keeps the right edge."""
+              events.append("Dialogue: 1,%s,%s,Txt,,0,0,0,,{\\an9\\q2\\pos(%d,%d)\\fs%d\\b%d\\1c%s\\bord%d\\shad0}%s"
+                            % (ass_time(t0), ass_time(t1), int(x_right), int(y), size, bold, colour, outline, text))
           
           
           def rule(x1, x2, y, t0, t1, colour=GOLD):
@@ -749,9 +801,25 @@ jobs:
           TOPIC_FS, w_topic = fit_single(TOPIC, TOPIC_FS, TOPIC_MAX, 30)
           BADGE_FS, w_badge = fit_single(BADGE, BADGE_FS, W - 2 * MARGIN_X - 24, 28)
           DATE_FS, w_date = fit_single(DATE, DATE_FS, W - 2 * MARGIN_X - 52, 24)
-          KICK_FS, w_kicker = fit_single(KICKER, KICK_FS, CARD_W - 72, 30)
-          HEADLINE_DRAW, HEAD_FS, w_head = fit_wrapped(HEADLINE, HEAD_FS, CARD_W - 112, MAX_HEAD_LINES, 38)
-          SUBLINE_DRAW, SUB_FS, w_sub = fit_wrapped(SUBLINE, SUB_FS, CARD_W - 112, MAX_SUB_LINES, 30)
+          KICK_FS, w_kicker = fit_single(KICKER, KICK_FS, (W - 2 * MARGIN_X) / 2.0 if VERTICAL else CARD_W - 72, 30)
+          
+          # Portrait: a slim headline bar under the topic box and the date line, so the photo stays open.
+          SLIM_TOP = 214
+          SLIM_PAD_TOP = 16
+          SLIM_PAD_BOT = 14
+          SLIM_PILL_H = 56
+          SLIM_PILL_GAP = 22
+          SLIM_PILL_PAD = 74
+          SLIM_PILL_W = min(w_kicker + SLIM_PILL_PAD, (W - 2 * MARGIN_X) // 2)
+          KICK_FS, w_kicker = fit_single(KICKER, KICK_FS, SLIM_PILL_W - SLIM_PILL_PAD, 30)
+          SLIM_TEXT_W = W - 2 * MARGIN_X - SLIM_PILL_W - SLIM_PILL_GAP
+          
+          if VERTICAL:
+              HEADLINE_DRAW, HEAD_FS, w_head = fit_wrapped(HEADLINE, HEAD_FS, SLIM_TEXT_W, 2, 40)
+              SUBLINE_DRAW, SUB_FS, w_sub = fit_wrapped(SUBLINE, SUB_FS, W - 2 * MARGIN_X, 1, 30)
+          else:
+              HEADLINE_DRAW, HEAD_FS, w_head = fit_wrapped(HEADLINE, HEAD_FS, CARD_W - 112, MAX_HEAD_LINES, 38)
+              SUBLINE_DRAW, SUB_FS, w_sub = fit_wrapped(SUBLINE, SUB_FS, CARD_W - 112, MAX_SUB_LINES, 30)
           TAG_FS, w_tag = fit_single(TAGLINE, TAG_FS, W - 2 * MARGIN_X - 30, 26)
           BANDLINE_DRAW, BAND_FS, w_band = fit_wrapped(BANDLINE, BAND_FS, W - 2 * MARGIN_X - 32, MAX_BAND_LINES, 28)
           
@@ -776,24 +844,42 @@ jobs:
           box(date_x + 3, DATE_Y + 3, date_w - 6, DATE_H - 6, 5, NAVY2, now0, now1)
           label(date_x + date_w / 2.0, DATE_Y + DATE_H / 2.0, DATE, DATE_FS, WHITE, now0, now1)
           
-          # Center headline card. Portrait uses a taller card with more open photo space above and below.
-          box(CARD_X, CARD_Y, CARD_W, CARD_H, 10 if VERTICAL else 8, GOLD, 0.6, card1)
-          box(CARD_X + 3, CARD_Y + 3, CARD_W - 6, CARD_H - 6, 8 if VERTICAL else 6, NAVY, 0.6, card1)
-          kicker_h = 62 if VERTICAL else 70
-          kicker_w = min(w_kicker + (142 if VERTICAL else 270), CARD_W - 54)
-          kicker_y = CARD_Y - (44 if VERTICAL else 44)
-          box(center_x - kicker_w / 2.0, kicker_y, kicker_w, kicker_h, kicker_h / 2, RED, 0.5, card1)
-          label(center_x, kicker_y + kicker_h / 2.0, KICKER, KICK_FS, WHITE, 0.5, card1)
+          # Headline: portrait gets a slim bar near the top, landscape keeps the centre card.
           if VERTICAL:
-              head_y = CARD_Y + 142
-              rule_y = CARD_Y + 276
-              sub_y = CARD_Y + 388
+              head_lines = HEADLINE_DRAW.count(r"\N") + 1
+              head_line_h = int(round(HEAD_FS * 1.24))
+              head_block_h = head_lines * head_line_h
+              sub_line_h = int(round(SUB_FS * 1.30)) if SUBLINE else 0
+              row_h = max(SLIM_PILL_H, head_block_h)
+              slim_h = SLIM_PAD_TOP + row_h + ((10 + sub_line_h) if sub_line_h else 0) + SLIM_PAD_BOT
+              box(0, SLIM_TOP, W, 3, 0, GOLD, 0.4, now1)
+              box(0, SLIM_TOP + 3, W, slim_h - 3, 0, NAVY, 0.4, now1)
+              box(0, SLIM_TOP + slim_h - 2, W, 2, 0, GOLD, 0.4, now1)
+              pill_x = W - MARGIN_X - SLIM_PILL_W
+              pill_y = SLIM_TOP + SLIM_PAD_TOP + (min(head_line_h, head_block_h) - SLIM_PILL_H) / 2.0
+              box(pill_x, pill_y, SLIM_PILL_W, SLIM_PILL_H, SLIM_PILL_H / 2, RED, 0.35, now1)
+              label(pill_x + SLIM_PILL_W / 2.0, pill_y + SLIM_PILL_H / 2.0, KICKER, KICK_FS, WHITE, 0.35, now1)
+              head_top = SLIM_TOP + SLIM_PAD_TOP + (row_h - head_block_h) / 2.0
+              head_right = W - MARGIN_X - SLIM_PILL_W - SLIM_PILL_GAP
+              for li, line in enumerate(HEADLINE_DRAW.split(r"\N")):
+                  label_right(head_right, head_top + li * head_line_h, line, HEAD_FS, WHITE, 0.4, now1, 1, 0)
+              if SUBLINE:
+                  sub_top = SLIM_TOP + SLIM_PAD_TOP + row_h + 10
+                  label_right(W - MARGIN_X, sub_top, SUBLINE_DRAW, SUB_FS, GOLD, 0.45, now1, 1, 0)
+              log("headline bar: %d line(s) at %dpx, bar %dpx tall" % (head_lines, HEAD_FS, slim_h))
           else:
+              box(CARD_X, CARD_Y, CARD_W, CARD_H, 8, GOLD, 0.6, card1)
+              box(CARD_X + 3, CARD_Y + 3, CARD_W - 6, CARD_H - 6, 6, NAVY, 0.6, card1)
+              kicker_h = 70
+              kicker_w = min(w_kicker + 270, CARD_W - 54)
+              kicker_y = CARD_Y - 44
+              box(center_x - kicker_w / 2.0, kicker_y, kicker_w, kicker_h, kicker_h / 2, RED, 0.5, card1)
+              label(center_x, kicker_y + kicker_h / 2.0, KICKER, KICK_FS, WHITE, 0.5, card1)
               head_y, rule_y, sub_y = 600, 668, 720
-          label(center_x, head_y, HEADLINE_DRAW, HEAD_FS, WHITE, 0.6, card1)
-          rule_half = min(w_head * 0.5 + (24 if VERTICAL else 20), CARD_W / 2.0 - (58 if VERTICAL else 70))
-          rule(center_x - rule_half, center_x + rule_half, rule_y, 0.7, card1)
-          label(center_x, sub_y, SUBLINE_DRAW, SUB_FS, GOLD, 0.7, card1)
+              label(center_x, head_y, HEADLINE_DRAW, HEAD_FS, WHITE, 0.6, card1)
+              rule_half = min(w_head * 0.5 + 20, CARD_W / 2.0 - 70)
+              rule(center_x - rule_half, center_x + rule_half, rule_y, 0.7, card1)
+              label(center_x, sub_y, SUBLINE_DRAW, SUB_FS, GOLD, 0.7, card1)
           
           # Lower band and ticker stay separated in both aspect ratios.
           box(0, BAND_TOP, W, 3, 0, GOLD, now0, now1)
@@ -984,7 +1070,7 @@ jobs:
           cmd = (["ffmpeg", "-y", "-hide_banner", "-loglevel", "warning", "-stats"] + inputs +
                  ["-filter_complex", ";".join(fc), "-map", "[vout]"])
           if audio_idx is not None:
-              cmd += ["-map", "%d:a" % audio_idx, "-c:a", "aac", "-b:a", "160k", "-ar", "44100"]
+              cmd += ["-map", "%d:a" % audio_idx, "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
           else:
               cmd += ["-an"]
           cmd += ["-t", "%.3f" % TOTAL, "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
@@ -996,9 +1082,18 @@ jobs:
           size = os.path.getsize(out_mp4) / 1048576.0
           log("done: %s (%.1f MB, %.0fs)" % (out_mp4, size, time.time() - t0))
           
+          # Never hand back a silent video when a voice-over was supplied.
+          out_streams = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,codec_name",
+                                        "-of", "csv=p=0", out_mp4], capture_output=True, text=True).stdout
+          has_audio_stream = any(line.startswith("audio") for line in out_streams.split())
+          if AUDIO and not has_audio_stream:
+              raise SystemExit("FAILED: %s was supplied but the video came out with no audio stream" % AUDIO)
+          log("streams in the video: %s" % " | ".join(out_streams.split()))
+          
           meta = {"title": TITLE, "orientation": ORIENTATION, "resolution": "%dx%d" % (W, H), "duration_seconds": round(TOTAL, 1), "shots": NSHOT,
                   "shot_seconds": round(SHOT, 2), "photos_real": NPHOTOS - placeholders,
-                  "photos_placeholder": placeholders, "audio": bool(AUDIO),
+                  "photos_placeholder": placeholders, "audio": bool(AUDIO), "audio_source": AUDIO or "none",
+                  "audio_seconds": round(AUDIO_LEN, 1), "audio_stream_in_video": has_audio_stream,
                   "size_mb": round(size, 2), "rendered_utc": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())}
           open("out/render-info.json", "w", encoding="utf-8").write(json.dumps(meta, ensure_ascii=False, indent=2))
           log(json.dumps(meta, ensure_ascii=False))
