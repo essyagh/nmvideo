@@ -1,17 +1,17 @@
 NM NEWS 24 - photo credits
-Rendered: 2026-12-21 20:43 UTC
+Rendered: 2026-12-21 21:26 UTC
 Title: نشرة أخبار
 
-01. job-test1797885149-photo.jpg | supplied by user | supplied by user | https://raw.githubusercontent.com/essyagh/nmvideo/main/input/job-test1797885149-photo.jpg
-02. job-test1797885149-photo.jpg | supplied by user | supplied by user | https://raw.githubusercontent.com/essyagh/nmvideo/main/input/job-test1797885149-photo.jpg
-03. job-test1797885149-photo.jpg | supplied by user | supplied by user | https://raw.githubusercontent.com/essyagh/nmvideo/main/input/job-test1797885149-photo.jpg
-04. job-test1797885149-photo.jpg | supplied by user | supplied by user | https://raw.githubusercontent.com/essyagh/nmvideo/main/input/job-test1797885149-photo.jpg
-05. job-test1797885149-photo.jpg | supplied by user | supplied by user | https://raw.githubusercontent.com/essyagh/nmvideo/main/input/job-test1797885149-photo.jpg
-06. job-test1797885149-photo.jpg | supplied by user | supplied by user | https://raw.githubusercontent.com/essyagh/nmvideo/main/input/job-test1797885149-photo.jpg
-07. job-test1797885149-photo.jpg | supplied by user | supplied by user | https://raw.githubusercontent.com/essyagh/nmvideo/main/input/job-test1797885149-photo.jpg
-08. job-test1797885149-photo.jpg | supplied by user | supplied by user | https://raw.githubusercontent.com/essyagh/nmvideo/main/input/job-test1797885149-photo.jpg
-09. job-test1797885149-photo.jpg | supplied by user | supplied by user | https://raw.githubusercontent.com/essyagh/nmvideo/main/input/job-test1797885149-photo.jpg
-10. job-test1797885149-photo.jpg | supplied by user | supplied by user | https://raw.githubusercontent.com/essyagh/nmvideo/main/input/job-test1797885149-photo.jpg
+01. 1280px-Qurban_1.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail | supplied by user | supplied by user | https://thumb.wikimedia.org/wikipedia/commons/thumb/f/ff/Qurban_1.jpg/1280px-Qurban_1.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail
+02. 1-1780403.jpeg | supplied by user | supplied by user | https://images.skynewsarabia.com/images/v1/2025/02/27/1780403/2000/1125/1-1780403.jpeg
+03. FB_IMG_1740603600721.jpg | supplied by user | supplied by user | https://nrtnews.com/wp-content/uploads/2025/02/FB_IMG_1740603600721.jpg
+04. Screenshot_2026-03-17-18-32-35-68_40deb401b9ffe8e1df2f1cc5ba480b12.jpg | supplied by user | supplied by user | https://choufachtari.ma/wp-content/uploads/2026/03/Screenshot_2026-03-17-18-32-35-68_40deb401b9ffe8e1df2f1cc5ba480b12.jpg
+05. Screenshot_20260319_154223_com_google_android_gm_GmailPhotoViewActivity.jpg | supplied by user | supplied by user | https://agadir24.info/wp-content/uploads/2026/03/Screenshot_20260319_154223_com_google_android_gm_GmailPhotoViewActivity.jpg
+06. 20250226_211049-1000x600.jpg | supplied by user | supplied by user | https://alwataniapress.net/wp-content/uploads/2025/02/20250226_211049-1000x600.jpg
+07. 1280px-Qurban_1.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail (reused) | supplied by user | supplied by user | https://thumb.wikimedia.org/wikipedia/commons/thumb/f/ff/Qurban_1.jpg/1280px-Qurban_1.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail
+08. MOTON-MAROC.jpg | supplied by user | supplied by user | https://aabbir.com/wp-content/uploads/2025/01/MOTON-MAROC.jpg
+09. 1280px-Qurban_1.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail | supplied by user | supplied by user | https://thumb.wikimedia.org/wikipedia/commons/thumb/f/ff/Qurban_1.jpg/1280px-Qurban_1.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail
+10. 1-1780403.jpeg | supplied by user | supplied by user | https://images.skynewsarabia.com/images/v1/2025/02/27/1780403/2000/1125/1-1780403.jpeg
 
 Only reuse-licensed photos (Wikimedia Commons: CC0 / public domain / CC BY / CC BY-SA).
 Keep this file next to the video; the licence requires the credit.
